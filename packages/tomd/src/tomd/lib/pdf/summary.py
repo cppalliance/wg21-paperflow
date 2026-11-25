@@ -25,6 +25,8 @@ Markdown), one ``tomd:summary`` comment after the front matter, and prompt
 elements for the removed content, the reader errors and the summary.
 """
 
+import re
+
 # Generators of the measured papers (the answer-key sets).
 KNOWN_GENERATORS = {"LaTeX", "Word", "Google Docs", "ReportLab", "macOS", "Typst", "pypdf", "Chrome/Skia",
                     "LibreOffice", "Ghostscript", "unknown"}
@@ -55,6 +57,14 @@ def generator(meta: dict) -> str:
     return "other"
 
 
+def pdf_era(meta: dict) -> dict:
+    """When and how the PDF was made, from the document metadata, so results can be read by era.
+    created_year is None when the date is missing or unreadable."""
+    m = re.match(r"(?:D:)?(\d{4})", (meta.get("creationDate") or meta.get("modDate") or "").strip())
+    year = int(m.group(1)) if m and 1980 <= int(m.group(1)) <= 2100 else None
+    return {"created_year": year, "format": meta.get("format") or None}
+
+
 def unfamiliarity(generator_name: str, layouts: list[str], rotated: bool,
                   skipped: bool) -> tuple[float, list[str]]:
     """0 (like the measured papers) .. 1 (unlike them), with the reasons."""
@@ -78,7 +88,7 @@ def unfamiliarity(generator_name: str, layouts: list[str], rotated: bool,
 
 
 def build(sections, discards: list[tuple[str, str, str]], reader_errors: list[dict],
-          generator_name: str) -> dict:
+          generator_name: str, era: dict | None = None) -> dict:
     """The paper summary (JSON-serializable)."""
     tables = [s for s in sections if s.kind.value == "table"]
     trusted = [s for s in tables if s.confidence.value == "high"]
@@ -109,6 +119,7 @@ def build(sections, discards: list[tuple[str, str, str]], reader_errors: list[di
         "reader_errors": [dict(e) for e in reader_errors],
         "unfamiliarity": {"score": round(uf, 2), "reasons": why},
         "generator": generator_name,
+        "era": era or {"created_year": None, "format": None},
         "confidence": None,
     }
 

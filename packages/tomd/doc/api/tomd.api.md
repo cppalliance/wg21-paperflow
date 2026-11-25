@@ -1,6 +1,6 @@
 # tomd API surface
 
-122 modules, 93 classes, 327 functions, 93 methods, 387 fields. Typed: 968 of 1254 functions and methods (77%).
+123 modules, 94 classes, 327 functions, 95 methods, 391 fields. Typed: 969 of 1255 functions and methods (77%).
 
 ## Contents
 
@@ -11,8 +11,10 @@
 - [`domain/diagnostics.py`](#domain-diagnostics-py): Diagnostics, GlyphPassStats, VectorUncertaintyStats
 - [`domain/document.py`](#domain-document-py): PaperDocument, SkipReason
 - [`domain/elements.py`](#domain-elements-py): BlockElement, Blockquote, CodeBlock, Confidence, ElementKind, Heading, ImageElement, ListBlock, ListItem, Paragraph, Provenance, RawBlock, ...
+- [`domain/front_matter.py`](#domain-front-matter-py): is_blank_value, FRONT_MATTER_ORDER
 - [`domain/image.py`](#domain-image-py): ExtractedImage
-- [`domain/metadata.py`](#domain-metadata-py): PaperMetadata
+- [`domain/mailing.py`](#domain-mailing-py): MailingRecord
+- [`domain/metadata.py`](#domain-metadata-py): PaperMetadata, intent_from_title, normalize_title, EMAIL_RE
 - [`domain/span.py`](#domain-span-py): CodeSpan, ContainerSpan, DeletedSpan, EmphasisSpan, InsertedSpan, LineBreakSpan, LinkSpan, Span, StrongSpan, SubscriptSpan, SuperscriptSpan, TextSpan
 - [`domain/table.py`](#domain-table-py): Cell, CellAlign, CodeCell, Table, TableRow, TableStrategy, TextCell
 - [`errors.py`](#errors-py): CheckContentArgError, TomdError, UnsupportedSourceFormatError
@@ -31,7 +33,8 @@
 - [`lib/html/render.py`](#lib-html-render-py): render_body
 - [`lib/metadata_yaml/__init__.py`](#lib-metadata-yaml-init-py)
 - [`lib/metadata_yaml/extract.py`](#lib-metadata-yaml-extract-py): apply_pdf_metadata_fallbacks, enrich_pdf_reply_to, extract_metadata
-- [`lib/metadata_yaml/format.py`](#lib-metadata-yaml-format-py): format_front_matter, parse_front_matter, sanitize_metadata, strip_front_matter, FRONT_MATTER_ORDER, FRONT_MATTER_RE
+- [`lib/metadata_yaml/format.py`](#lib-metadata-yaml-format-py): format_front_matter, parse_front_matter, strip_front_matter, FRONT_MATTER_RE
+- [`lib/metadata_yaml/sanitize.py`](#lib-metadata-yaml-sanitize-py): sanitize_metadata
 - [`lib/metadata_yaml/strip.py`](#lib-metadata-yaml-strip-py): strip_metadata_headings, strip_pre_content_paragraphs, strip_pre_heading_fragments
 - [`lib/pdf/__init__.py`](#lib-pdf-init-py)
 - [`lib/pdf/_fitz_lock.py`](#lib-pdf-fitz-lock-py)
@@ -95,7 +98,7 @@
 - [`lib/pdf/spans.py`](#lib-pdf-spans-py): normalize_spans
 - [`lib/pdf/stacked.py`](#lib-pdf-stacked-py): split_stacked
 - [`lib/pdf/structure.py`](#lib-pdf-structure-py): compare_extractions, drop_leaked_toc_entries, heading_confidence, structure_body, structure_sections
-- [`lib/pdf/summary.py`](#lib-pdf-summary-py): build, generator, header_comment, prompt_elements, unfamiliarity, COMMON_LAYOUTS, KNOWN_GENERATORS
+- [`lib/pdf/summary.py`](#lib-pdf-summary-py): build, generator, header_comment, pdf_era, prompt_elements, unfamiliarity, COMMON_LAYOUTS, KNOWN_GENERATORS
 - [`lib/pdf/table.py`](#lib-pdf-table-py): TableKind, TableStrategy, detect_tables, exclude_table_regions
 - [`lib/pdf/table_gate.py`](#lib-pdf-table-gate-py): gate_id, gate_requests, inside_vetoed, veto_tables, vetoed_boxes, ID_ROUND
 - [`lib/pdf/tagged.py`](#lib-pdf-tagged-py): extract_tagged_tables
@@ -120,9 +123,7 @@
 - [`writers/markdown/__init__.py`](#writers-markdown-init-py)
 - [`writers/markdown/blocks.py`](#writers-markdown-blocks-py): format_uncertain_element, strip_redundant_roles, write_element
 - [`writers/markdown/escape.py`](#writers-markdown-escape-py): escape_italic_wrapper, escape_leading_atx, escape_pipe_in_cell, escape_wording_angle_brackets
-- [`writers/markdown/front_matter.py`](#writers-markdown-front-matter-py): write_front_matter
 - [`writers/markdown/markers.py`](#writers-markdown-markers-py): append_trailer_markers
-- [`writers/markdown/normalizers.py`](#writers-markdown-normalizers-py): normalize_front_matter, strip_body_metadata_text, strip_toc
 - [`writers/markdown/spans.py`](#writers-markdown-spans-py): format_code_span, write_span, write_spans
 - [`writers/markdown/tables.py`](#writers-markdown-tables-py): write_table
 - [`writers/markdown/writer.py`](#writers-markdown-writer-py): MarkdownWriter
@@ -392,7 +393,6 @@ class PaperDocument:
     paper_id: str
     metadata: PaperMetadata = field(default_factory=PaperMetadata)
     elements: list[BlockElement] = field(default_factory=list)
-    body: str = ''
     images: list[ExtractedImage] = field(default_factory=list)
     is_skipped: bool = False
     skip_reason: SkipReason | None = None
@@ -597,6 +597,31 @@ class WordingBlock(BlockElement):
     def unwrap_spans(self, target_type: type[Span]) -> Self: ...
 ```
 
+<a id="domain-front-matter-py"></a>
+
+## `domain/front_matter.py` ([source](../../src/tomd/domain/front_matter.py))
+
+Typed: 1 of 1 functions and methods (100%).
+
+```python
+"""Distributed under the Boost Software License, Version 1.0. (See accompanying
+
+file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+Official repository: https://github.com/cppalliance/wg21-paperflow
+"""
+
+def is_blank_value(value: object) -> bool:
+    """True for ``None``, empty or whitespace-only text, and lists with no non-blank item.
+
+    A blank front-matter value counts as missing: it is never emitted, and the
+    mailing fallback fills it.
+    """
+    # called by: api._normalize_front_matter, mailing.MailingRecord.from_meta, metadata.PaperMetadata.fill_from_mailing, metadata.PaperMetadata.to_dict, convert.convert_html, format._without_blanks
+
+FRONT_MATTER_ORDER = ...
+```
+
 <a id="domain-image-py"></a>
 
 ## `domain/image.py` ([source](../../src/tomd/domain/image.py))
@@ -633,11 +658,11 @@ class ExtractedImage:
     caption_body_dropped: bool = False
 ```
 
-<a id="domain-metadata-py"></a>
+<a id="domain-mailing-py"></a>
 
-## `domain/metadata.py` ([source](../../src/tomd/domain/metadata.py))
+## `domain/mailing.py` ([source](../../src/tomd/domain/mailing.py))
 
-Typed: 2 of 2 functions and methods (100%).
+Typed: 1 of 1 functions and methods (100%).
 
 ```python
 """Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -647,21 +672,71 @@ file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 Official repository: https://github.com/cppalliance/wg21-paperflow
 """
 
-@dataclass
+@dataclass(frozen=True)
+class MailingRecord:
+    """Mailing-index row fields that feed front-matter fallback."""
+    paper_id: str = ''
+    title: str = ''
+    authors: tuple[str, ...] = ()
+    audience: str = ''
+    document_date: str = ''
+    @classmethod
+    def from_meta(cls, meta: Mapping[str, Any] | None) -> 'MailingRecord':
+        """Build a record from the ``convert_paper_full`` ``meta`` dict.
+
+        ``audience`` is ``subgroup`` unless that is blank, then ``target_group``.
+        """
+        # calls: front_matter.is_blank_value
+```
+
+<a id="domain-metadata-py"></a>
+
+## `domain/metadata.py` ([source](../../src/tomd/domain/metadata.py))
+
+Typed: 5 of 5 functions and methods (100%).
+
+```python
+"""Distributed under the Boost Software License, Version 1.0. (See accompanying
+
+file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+Official repository: https://github.com/cppalliance/wg21-paperflow
+"""
+
+@dataclass(frozen=True)
 class PaperMetadata:
     """Structured metadata for a WG21 paper."""
     title: str = ''
     document: str = ''
     date: str = ''
     intent: str = ''
-    audience: list[str] | str = field(default_factory=list)
-    reply_to: list[str] | str = field(default_factory=list)
+    audience: list[str] | str = ''
+    reply_to: list[str] = field(default_factory=list)
     extra: dict[str, Any] = field(default_factory=dict)
+    def fill_from_mailing(self, mailing: MailingRecord) -> 'PaperMetadata':
+        """Return a copy with blank fields filled from ``mailing``.
+
+        ``document`` is the exception: a non-blank mailing ``paper_id`` always replaces
+        it, because SD-7 forbids D-numbers in published mailings. A ``reply_to`` with no
+        email address counts as blank, because the mailing authors may carry emails.
+        """
+        # calls: front_matter.is_blank_value
     @classmethod
-    def from_dict(cls, data: dict[str, Any] | None) -> 'PaperMetadata':
-        """Construct PaperMetadata from a dictionary of front matter keys."""
+    def from_dict(cls, data: Mapping[str, Any] | None) -> 'PaperMetadata':
+        """Construct PaperMetadata from front-matter keys; a scalar ``reply-to`` becomes a one-item list."""
     def to_dict(self) -> dict[str, Any]:
-        """Serialize metadata into a dict ordered by canonical FRONT_MATTER_ORDER."""
+        """Serialize to a dict in ``FRONT_MATTER_ORDER``, extras last; blank values are omitted."""
+        # calls: front_matter.is_blank_value
+
+def intent_from_title(title: str) -> str:
+    """Return the intent an ``Info:`` or ``Ask:`` title prefix states, or ``""``."""
+    # called by: format.format_front_matter
+
+def normalize_title(title: str) -> str:
+    """Return ``title`` on one line: ``A :: B`` becomes ``A::B`` and whitespace runs collapse."""
+    # called by: format.format_front_matter, sanitize.sanitize_metadata
+
+EMAIL_RE = re.compile('[\\w.+-]+@[\\w.-]+\\.\\w+')
 ```
 
 <a id="domain-span-py"></a>
@@ -867,7 +942,12 @@ class UnsupportedSourceFormatError(TomdError):
 ## `lib/__init__.py` ([source](../../src/tomd/lib/__init__.py))
 
 ```python
-"""Re-exports from tomd.lib.shared and tomd.lib.metadata_yaml for backward compatibility."""
+"""Distributed under the Boost Software License, Version 1.0. (See accompanying
+
+file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+Official repository: https://github.com/cppalliance/wg21-paperflow
+"""
 ```
 
 <a id="lib-batch-py"></a>
@@ -1148,12 +1228,11 @@ def write_content_check_json_atomic(json_path: Path, results: Sequence[ContentCh
 Typed: 18 of 19 functions and methods (94%).
 
 ```python
-"""Deterministic structural comparator for golden QA.
+"""Distributed under the Boost Software License, Version 1.0. (See accompanying
 
-Parses two Markdown strings into a normalized block tree and scores how
-well they match across six independent axes (front-matter, heading, list,
-code, table, per-block text). Pure: no I/O, no LLM, no pipeline state.
-Same inputs always give the same score.
+file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+Official repository: https://github.com/cppalliance/wg21-paperflow
 """
 
 @dataclass
@@ -1511,7 +1590,7 @@ def convert_html(path: Path | os.PathLike[str], *, html_images_result: HtmlImage
     the sidecar files and so the truncation marker can disclose on-disk
     image counts.
     """
-    # calls: extract.parse_html, extract.detect_generator, extract.extract_metadata, extract.strip_boilerplate, render.render_body
+    # calls: extract.parse_html, extract.detect_generator, extract.extract_metadata, shared.override_revision_from_filename, extract.strip_boilerplate, render.render_body, front_matter.is_blank_value, format.format_front_matter, shared.dedup_paragraphs, shared.strip_redundant_body_meta, shared.strip_orphan_toc_list, shared.apply_strip_leading_h1
 ```
 
 <a id="lib-html-extract-py"></a>
@@ -1701,8 +1780,10 @@ Typed: 7 of 8 functions and methods (87%).
 ```python
 """YAML front matter formatting and parsing for WG21 paper metadata.
 
-Canonical field order, YAML serialization, and parsing. Single source of
-truth for the strict-order contract described in CLAUDE.md.
+Serializes metadata in the canonical order (``FRONT_MATTER_ORDER``, owned by
+``tomd.domain.front_matter``) and parses it back. The value rules applied while
+formatting (blank values, title normalization, intent from title) live in the
+domain; this module only applies them.
 
 ``parse_front_matter`` recognizes only the shapes ``format_front_matter``
 emits: scalar ``key: value`` (optionally double-quoted) and ``key:``
@@ -1713,18 +1794,19 @@ def format_front_matter(metadata: dict) -> str:
     """Format metadata dict as YAML front matter in strict canonical order.
 
     Strict-order contract: keys are emitted exactly in the order
-    ``title, document, date, intent, audience, reply-to``. Missing keys
-    are skipped (no placeholders, no blank lines). Unknown keys appear
+    ``title, document, date, intent, audience, reply-to``. Missing and
+    blank keys are skipped (no placeholders, no blank lines); a list value
+    drops its blank items. Unknown keys appear
     after ``audience`` so ``reply-to`` is always last. Callers and
     downstream tools may rely on this ordering for diffs and parsing.
 
     Title and values containing YAML-special characters are double-quoted
     with backslash-escaping for embedded quotes, backslashes, and newlines.
     Reply-to is a YAML list of double-quoted strings. Returns the empty
-    string when ``metadata`` is empty.
+    string when no non-blank value remains.
     """
-    # calls: _yaml_value
-    # called by: api._normalize_front_matter, front_matter.write_front_matter, normalizers.normalize_front_matter
+    # calls: metadata.normalize_title, _without_blanks, metadata.intent_from_title, _yaml_value
+    # called by: api._normalize_front_matter, convert.convert_html, emit.emit_markdown, writer.MarkdownWriter.write_body
 
 def parse_front_matter(md: str) -> FrontMatterDict:
     """Parse YAML front matter from markdown into a metadata dict.
@@ -1733,7 +1815,30 @@ def parse_front_matter(md: str) -> FrontMatterDict:
     ``list[str]``. Returns an empty dict when no front matter block is present.
     """
     # calls: _parse_front_matter_body
-    # called by: api._extract_intent_from_front_matter, api._normalize_front_matter, api.convert_paper_full, qa._count_mojibake, qa.compute_metrics, normalizers.normalize_front_matter, writer.MarkdownWriter.write_body
+    # called by: api._extract_intent_from_front_matter, api._normalize_front_matter, api.convert_paper_full, qa._count_mojibake, qa.compute_metrics
+
+def strip_front_matter(md: str) -> str:
+    """Return markdown with the leading YAML front matter block removed."""
+    # called by: api._normalize_front_matter, check_content._extract_markdown_stream
+
+FRONT_MATTER_RE = ...
+
+# + 5 private module-level names
+```
+
+<a id="lib-metadata-yaml-sanitize-py"></a>
+
+## `lib/metadata_yaml/sanitize.py` ([source](../../src/tomd/lib/metadata_yaml/sanitize.py))
+
+Typed: 1 of 1 functions and methods (100%).
+
+```python
+"""Distributed under the Boost Software License, Version 1.0. (See accompanying
+
+file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+Official repository: https://github.com/cppalliance/wg21-paperflow
+"""
 
 def sanitize_metadata(metadata: dict) -> dict:
     """Clean up extracted metadata values before formatting.
@@ -1741,17 +1846,8 @@ def sanitize_metadata(metadata: dict) -> dict:
     Fixes: embedded newlines in title, metadata labels in title text,
     double angle brackets in reply-to entries, non-author reply-to values.
     """
-    # called by: api._normalize_front_matter, normalizers.normalize_front_matter
-
-def strip_front_matter(md: str) -> str:
-    """Return markdown with the leading YAML front matter block removed."""
-    # called by: api._normalize_front_matter, check_content._extract_markdown_stream, normalizers.normalize_front_matter
-
-FRONT_MATTER_ORDER = ...
-
-FRONT_MATTER_RE = ...
-
-# + 4 private module-level names
+    # calls: metadata.normalize_title
+    # called by: api._normalize_front_matter
 ```
 
 <a id="lib-metadata-yaml-strip-py"></a>
@@ -2481,7 +2577,7 @@ def cleanup_text(blocks: list[Block], keep_hyphens: list | None = None) -> list[
     line-end hyphen there is a table cell's and is decided when the cell is
     rendered (emit.py), not by the document-wide pass.
     """
-    # calls: _collapse_spaces, types.Line, types.Block, _join_cross_page, collect_hyphen_evidence, _in_regions, dehyphenate_pair
+    # calls: shared.strip_format_chars, _collapse_spaces, types.Line, types.Block, _join_cross_page, collect_hyphen_evidence, _in_regions, dehyphenate_pair
     # called by: pipeline.run_pipeline
 
 def collect_hyphen_evidence(lines: list[Line]) -> HyphenEvidence:
@@ -2578,7 +2674,7 @@ def get_edge_items(blocks: list[Block], page_num: int) -> list[PageEdgeItem]:
 
 def normalize_whitespace(text: str) -> str:
     """Collapse runs of spaces, replace non-breaking spaces, strip trailing."""
-    # calls: _collapse_spaces
+    # calls: shared.strip_format_chars, _collapse_spaces
     # called by: emit._render_paragraph_spans, wording_emit._render_wording_section, blocks._format_wording_paragraph
 
 def strip_hidden_blocks(blocks: list[Block], hidden_by_page: dict[int, set[tuple[float, float, float, float]]]) -> list[Block]:
@@ -2601,7 +2697,7 @@ def strip_repeating(blocks: list[Block], repeating: set[tuple[float, str]]) -> l
     preserving non-header content that shares the header y-coordinate
     (e.g. a one-off appendix title).
     """
-    # calls: _is_edge_block, _y_bucket
+    # calls: shared.strip_format_chars, _is_edge_block, _y_bucket
     # called by: pipeline.run_pipeline
 
 # + 7 private module-level names
@@ -3217,7 +3313,7 @@ def emit_markdown(metadata: dict, sections: list[Section], *, annotate: bool = F
     ``placeholders`` count is taken from the finished body (after
     duplicate-paragraph collapse) so it matches a grep of the output.
     """
-    # calls: _assign_emdash_nesting, set_lexicon, _annotate_wrap, _render_section_md, _table_notes, is_flagged_table, levels.comment, vector_images.should_emit_marker, vector_images.format_uncertainty_marker, shared._find_front_matter_end, renumber_uncertain_markers
+    # calls: _assign_emdash_nesting, set_lexicon, format.format_front_matter, _annotate_wrap, _render_section_md, _table_notes, is_flagged_table, levels.comment, vector_images.should_emit_marker, vector_images.format_uncertainty_marker, shared.dedup_paragraphs, shared.strip_redundant_body_meta, +4 more
     # called by: pipeline.run_pipeline
 
 def emit_prompts(sections: list[Section]) -> list[str] | None:
@@ -4456,7 +4552,7 @@ def run_pipeline(path: Path, *, ml_tables: bool = False, visualize: bool = False
     those tables instead when it has answers.
     labels inside vector figures render as pixels alongside body text.
     """
-    # calls: PipelineResult, images._VectorExtractionStats, _enforce_skip_contract, PipelineResult.for_skip, _is_slide_deck, _deck_tables, _is_standards_draft, visibility.remove_hidden_text, visibility.check_page, extract.extract_mupdf, extract.extract_spatial, cleanup.get_edge_items, +108 more
+    # calls: PipelineResult, images._VectorExtractionStats, _enforce_skip_contract, PipelineResult.for_skip, _is_slide_deck, _deck_tables, _is_standards_draft, visibility.remove_hidden_text, visibility.check_page, extract.extract_mupdf, extract.extract_spatial, cleanup.get_edge_items, +109 more
 
 # + 45 private module-level names
 ```
@@ -5403,7 +5499,7 @@ def structure_sections(sections: list[Section], has_title: bool = False) -> tupl
 
 ## `lib/pdf/summary.py` ([source](../../src/tomd/lib/pdf/summary.py))
 
-Typed: 4 of 5 functions and methods (80%).
+Typed: 5 of 6 functions and methods (83%).
 
 ```python
 """Paper-level summary: what tomd did with this paper's tables, and how unlike
@@ -5426,7 +5522,7 @@ Markdown), one ``tomd:summary`` comment after the front matter, and prompt
 elements for the removed content, the reader errors and the summary.
 """
 
-def build(sections, discards: list[tuple[str, str, str]], reader_errors: list[dict], generator_name: str) -> dict:
+def build(sections, discards: list[tuple[str, str, str]], reader_errors: list[dict], generator_name: str, era: dict | None = None) -> dict:
     """The paper summary (JSON-serializable)."""
     # untyped: sections
     # calls: unfamiliarity
@@ -5438,6 +5534,12 @@ def generator(meta: dict) -> str:
 
 def header_comment(s: dict) -> str:
     """The one-line ``tomd:summary`` comment written after the front matter."""
+    # called by: pipeline.run_pipeline
+
+def pdf_era(meta: dict) -> dict:
+    """When and how the PDF was made, from the document metadata, so results can be read by era.
+    created_year is None when the date is missing or unreadable.
+    """
     # called by: pipeline.run_pipeline
 
 def prompt_elements(s: dict, discards: list[tuple[str, str, str]], reader_errors: list[dict]) -> list[str]:
@@ -6299,7 +6401,7 @@ def extract_metadata_from_blocks(blocks: list[Block], text_colors: dict[float, f
     All keys are optional; only fields found in the PDF are included.
     "reply-to" value is a list of "Name <email>" strings.
     """
-    # calls: _strip_bullets, _clean, _lookup_lightness, _store_field, _parse_authors, _is_already_present
+    # calls: _strip_bullets, _clean, shared.normalize_date, _lookup_lightness, _store_field, _parse_authors, _is_already_present, shared.deobfuscate_email, shared.enrich_reply_to_names
     # called by: pipeline.run_pipeline
 
 # Maximum number of continuation blocks consumed after a reply-to label.
@@ -6447,7 +6549,7 @@ Typed: 18 of 19 functions and methods (94%).
 def apply_strip_leading_h1(md: str, title: str, max_level: int = 1) -> str:
     """Strip a leading title heading from the body after YAML front matter."""
     # calls: _find_front_matter_end, strip_leading_h1
-    # called by: writer.MarkdownWriter.write_body
+    # called by: convert.convert_html, emit.emit_markdown
 
 def ascii_escape(text: str) -> str:
     """Encode non-ASCII characters as HTML character references.
@@ -6466,6 +6568,7 @@ def dedup_paragraphs(md: str) -> str:
 
     Headings, code fences and tomd's structural markers are never dropped.
     """
+    # called by: convert.convert_html, emit.emit_markdown
 
 def deobfuscate_email(text: str) -> tuple[str, tuple[int, int]] | None:
     """Reverse common anti-spam email obfuscation patterns.
@@ -6480,7 +6583,7 @@ def deobfuscate_email(text: str) -> tuple[str, tuple[int, int]] | None:
     to the obfuscated region in *text* so callers can slice the name
     portion without re-matching.  Shared across HTML and PDF pipelines.
     """
-    # called by: parse_author_lines
+    # called by: extract._collect_metadata_emails, extract._extract_plaintext_authors, wg21.extract_metadata_from_blocks, parse_author_lines
 
 def enrich_reply_to_names(reply_to: list[str], author_names: list[str]) -> list[str]:
     """Pair bare ``<email>`` reply-to entries with author names.
@@ -6497,6 +6600,7 @@ def enrich_reply_to_names(reply_to: list[str], author_names: list[str]) -> list[
     Returns a new list; the input is not mutated.
     """
     # calls: _looks_like_person_name
+    # called by: extract._enrich_reply_to, wg21.extract_metadata_from_blocks
 
 def normalize_date(text: str) -> str | None:
     """Parse common date formats and return ISO YYYY-MM-DD, or None.
@@ -6509,13 +6613,14 @@ def normalize_date(text: str) -> str | None:
 
     Returns None when no recognized date format is found.
     """
+    # called by: extract._extract_bikeshed_metadata, extract._extract_generic_metadata, extract._extract_handwritten_metadata, extract._extract_hatemplate_metadata, extract._extract_mpark_metadata, extract._extract_schultke_metadata, extract._extract_wg21_metadata, wg21._store_field, wg21.extract_metadata_from_blocks
 
 def override_revision_from_filename(metadata: dict, path: Path) -> None:
     """Override document revision from filename when the base paper number
     matches but revisions differ. Skip when the extracted document has a
     D-prefix (draft), since D/P mismatches are expected WG21 workflow.
     """
-    # called by: extract.apply_pdf_metadata_fallbacks, pipeline.run_pipeline
+    # called by: convert.convert_html, extract.apply_pdf_metadata_fallbacks, pipeline.run_pipeline
 
 def parse_author_lines(lines, clean_line=None, skip_line=None):
     """Parse author name + email pairs from an iterable of raw line strings.
@@ -6528,9 +6633,11 @@ def parse_author_lines(lines, clean_line=None, skip_line=None):
     """
     # untyped: lines, clean_line, skip_line, return
     # calls: deobfuscate_email
+    # called by: extract._extract_generic_metadata, extract._extract_schultke_metadata, extract._extract_wg21_metadata, extract._parse_mpark_authors, wg21._parse_authors
 
 def strip_format_chars(text: str) -> str:
     """Remove Unicode format characters (category Cf)."""
+    # called by: render._collapse_whitespace, cleanup.cleanup_text, cleanup.normalize_whitespace, cleanup.strip_repeating, structure._detect_lang_label, structure._join_bullet_marker_lines, wg21._clean
 
 def strip_freeform_metadata_lines(md: str, metadata: dict | None = None) -> str:
     """Public entry point for free-form metadata stripping.
@@ -6544,7 +6651,6 @@ def strip_freeform_metadata_lines(md: str, metadata: dict | None = None) -> str:
     author+email lines are also removed.
     """
     # calls: _strip_freeform_metadata_lines
-    # called by: writer.MarkdownWriter.write_body
 
 def strip_leading_h1(body: str, title: str = '', max_level: int = 1) -> str:
     """Remove a leading heading from body text if it duplicates the title.
@@ -6570,6 +6676,7 @@ def strip_orphan_toc_list(md: str) -> str:
     texts match actual headings in the document.
     """
     # calls: _find_front_matter_end
+    # called by: convert.convert_html, emit.emit_markdown
 
 def strip_redundant_body_meta(md: str) -> str:
     """Remove body lines that duplicate YAML frontmatter metadata.
@@ -6581,6 +6688,7 @@ def strip_redundant_body_meta(md: str) -> str:
       followed by a --- HR separator
     """
     # calls: _strip_metadata_table
+    # called by: convert.convert_html, emit.emit_markdown
 
 ALLOWED_LINK_SCHEMES = frozenset({'http', 'https', 'mailto'})
 
@@ -6606,8 +6714,6 @@ DOC_NUM_PATTERN = '[DPN]\\d{3,5}R\\d+|[DPN]\\d{3,5}|N\\d{3,5}|SD-\\d+'
 # For line-anchored field extraction in PDF blocks, see DOC_FIELD_RE in
 # lib/pdf/types.py, which targets "Document Number: PXXXXrN" line prefixes.
 DOC_NUM_RE = re.compile(f'\\b({DOC_NUM_PATTERN})\\b', re.IGNORECASE)
-
-EMAIL_RE = re.compile('[\\w.+-]+@[\\w.-]+\\.\\w+')
 
 FORMAT_CHARS = ...
 
@@ -7013,8 +7119,8 @@ Official repository: https://github.com/cppalliance/wg21-paperflow
 @runtime_checkable
 class DocumentWriter(Protocol):
     """Uniform backend interface for document emitters."""
-    def write(self, document: PaperDocument, meta: dict[str, Any] | None = None) -> str:
-        """Format a PaperDocument into output text representation."""
+    def write(self, document: PaperDocument) -> str:
+        """Render exactly ``document``, including its metadata, as output text."""
 ```
 
 <a id="writers-markdown-init-py"></a>
@@ -7120,28 +7226,6 @@ def escape_wording_angle_brackets(text: str) -> str:
     # called by: wording_emit._backtick_mono_runs, wording_emit._render_wording_line, wording_emit._role_tag
 ```
 
-<a id="writers-markdown-front-matter-py"></a>
-
-## `writers/markdown/front_matter.py` ([source](../../src/tomd/writers/markdown/front_matter.py))
-
-Typed: 2 of 2 functions and methods (100%).
-
-```python
-"""Distributed under the Boost Software License, Version 1.0. (See accompanying
-
-file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
-
-Official repository: https://github.com/cppalliance/wg21-paperflow
-"""
-
-def write_front_matter(metadata: PaperMetadata | dict[str, Any] | None) -> str:
-    """Format metadata as YAML front matter via the canonical ``format_front_matter``."""
-    # calls: format.format_front_matter, _drop_blanks
-    # called by: writer.MarkdownWriter.write_body
-
-# + 1 private module-level name
-```
-
 <a id="writers-markdown-markers-py"></a>
 
 ## `writers/markdown/markers.py` ([source](../../src/tomd/writers/markdown/markers.py))
@@ -7162,36 +7246,6 @@ def append_trailer_markers(body_md: str, diagnostics: Diagnostics, *, kept_image
     # called by: writer.MarkdownWriter.write
 
 # + 3 private module-level names
-```
-
-<a id="writers-markdown-normalizers-py"></a>
-
-## `writers/markdown/normalizers.py` ([source](../../src/tomd/writers/markdown/normalizers.py))
-
-Typed: 4 of 4 functions and methods (100%).
-
-```python
-"""Distributed under the Boost Software License, Version 1.0. (See accompanying
-
-file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
-
-Official repository: https://github.com/cppalliance/wg21-paperflow
-"""
-
-def normalize_front_matter(md: str, mailing_meta: dict[str, Any] | None) -> str:
-    """Parse front matter once, sanitize, apply mailing fallback, and re-emit."""
-    # calls: format.parse_front_matter, format.strip_front_matter, format.sanitize_metadata, format.format_front_matter
-    # called by: writer.MarkdownWriter.write_body
-
-def strip_body_metadata_text(md: str) -> str:
-    """Remove redundant metadata pipe tables from body text after front matter."""
-    # called by: writer.MarkdownWriter.write_body
-
-def strip_toc(text: str) -> str:
-    """Remove Table of Contents block from Markdown string."""
-    # called by: writer.MarkdownWriter.write_body
-
-# + 1 private module-level name
 ```
 
 <a id="writers-markdown-spans-py"></a>
@@ -7262,13 +7316,17 @@ Official repository: https://github.com/cppalliance/wg21-paperflow
 """
 
 class MarkdownWriter:
-    """Canonical Markdown backend writer and normalizer for PaperDocument ASTs."""
-    def write(self, document: PaperDocument, meta: dict[str, Any] | None = None) -> str:
-        """Format a PaperDocument into canonical Markdown text."""
+    """Canonical Markdown writer for PaperDocument ASTs."""
+    def write(self, document: PaperDocument) -> str:
+        """Render ``document.metadata`` as front matter followed by the document elements.
+
+        A skipped document renders as the empty string, as does one with neither
+        metadata nor visible elements.
+        """
         # calls: markers.append_trailer_markers, MarkdownWriter.write_body
-    def write_body(self, document: PaperDocument, meta: dict[str, Any] | None = None) -> str:
+    def write_body(self, document: PaperDocument) -> str:
         """Format a PaperDocument into canonical Markdown text without trailer markers."""
-        # calls: front_matter.write_front_matter, blocks.format_uncertain_element, blocks.write_element, normalizers.normalize_front_matter, normalizers.strip_body_metadata_text, shared.strip_freeform_metadata_lines, format.parse_front_matter, shared.apply_strip_leading_h1, normalizers.strip_toc
+        # calls: format.format_front_matter, blocks.format_uncertain_element, blocks.write_element
         # called by: MarkdownWriter.write
 ```
 
@@ -7417,7 +7475,7 @@ class MarkdownWriter:
 - `EDGE_BAND_BOTTOM_FRACTION`: [`lib/pdf/types.py`](#lib-pdf-types-py)
 - `EDGE_ITEMS_PER_PAGE`: [`lib/pdf/types.py`](#lib-pdf-types-py)
 - `ElementKind`: [`domain/elements.py`](#domain-elements-py)
-- `EMAIL_RE`: [`lib/shared.py`](#lib-shared-py)
+- `EMAIL_RE`: [`domain/metadata.py`](#domain-metadata-py)
 - `emit_markdown`: [`lib/pdf/emit.py`](#lib-pdf-emit-py)
 - `emit_prompts`: [`lib/pdf/emit.py`](#lib-pdf-emit-py)
 - `EMOJI_PRESENTATION_RANGES`: [`lib/pdf/emoji_data.py`](#lib-pdf-emoji-data-py)
@@ -7480,7 +7538,7 @@ class MarkdownWriter:
 - `format_uncertain_element`: [`writers/markdown/blocks.py`](#writers-markdown-blocks-py)
 - `format_uncertainty_marker`: [`lib/pdf/vector_images.py`](#lib-pdf-vector-images-py)
 - `fragment_share`: [`lib/pdf/checks/coherence.py`](#lib-pdf-checks-coherence-py)
-- `FRONT_MATTER_ORDER`: [`lib/metadata_yaml/format.py`](#lib-metadata-yaml-format-py)
+- `FRONT_MATTER_ORDER`: [`domain/front_matter.py`](#domain-front-matter-py)
 - `FRONT_MATTER_RE`: [`lib/metadata_yaml/format.py`](#lib-metadata-yaml-format-py)
 - `full_width_rows`: [`lib/pdf/fullwidth.py`](#lib-pdf-fullwidth-py)
 - `fuzzy_match_label`: [`lib/similarity.py`](#lib-similarity-py)
@@ -7529,6 +7587,8 @@ class MarkdownWriter:
 - `INSTRUCTIONS`: [`lib/pdf/airepair.py`](#lib-pdf-airepair-py)
 - `INSTRUCTIONS`: [`lib/pdf/judge.py`](#lib-pdf-judge-py)
 - `INSTRUCTIONS`: [`lib/pdf/page_tables.py`](#lib-pdf-page-tables-py)
+- `intent_from_title`: [`domain/metadata.py`](#domain-metadata-py)
+- `is_blank_value`: [`domain/front_matter.py`](#domain-front-matter-py)
 - `is_code_comparison`: [`lib/pdf/emit.py`](#lib-pdf-emit-py)
 - `is_diagram_block`: [`lib/pdf/code_format.py`](#lib-pdf-code-format-py)
 - `is_flagged_table`: [`lib/pdf/emit.py`](#lib-pdf-emit-py)
@@ -7566,6 +7626,7 @@ class MarkdownWriter:
 - `load_html_images`: [`lib/html/images.py`](#lib-html-images-py)
 - `locate_gaps`: [`lib/golden_gaps.py`](#lib-golden-gaps-py)
 - `looks_like_cpp`: [`lib/pdf/checks/codereader.py`](#lib-pdf-checks-codereader-py)
+- `MailingRecord`: [`domain/mailing.py`](#domain-mailing-py)
 - `main`: [`cli.py`](#cli-py)
 - `mark_matrix`: [`lib/pdf/select.py`](#lib-pdf-select-py)
 - `MarkdownWriter`: [`writers/markdown/writer.py`](#writers-markdown-writer-py)
@@ -7596,8 +7657,8 @@ class MarkdownWriter:
 - `normalize`: [`lib/golden_compare.py`](#lib-golden-compare-py)
 - `normalize_code_line`: [`lib/pdf/code_format.py`](#lib-pdf-code-format-py)
 - `normalize_date`: [`lib/shared.py`](#lib-shared-py)
-- `normalize_front_matter`: [`writers/markdown/normalizers.py`](#writers-markdown-normalizers-py)
 - `normalize_spans`: [`lib/pdf/spans.py`](#lib-pdf-spans-py)
+- `normalize_title`: [`domain/metadata.py`](#domain-metadata-py)
 - `normalize_toc_entry`: [`lib/toc.py`](#lib-toc-py)
 - `normalize_whitespace`: [`lib/pdf/cleanup.py`](#lib-pdf-cleanup-py)
 - `NormalizedDoc`: [`lib/golden_compare.py`](#lib-golden-compare-py)
@@ -7621,6 +7682,7 @@ class MarkdownWriter:
 - `parse_front_matter`: [`lib/metadata_yaml/format.py`](#lib-metadata-yaml-format-py)
 - `parse_html`: [`lib/html/extract.py`](#lib-html-extract-py)
 - `partial_reading`: [`lib/pdf/select.py`](#lib-pdf-select-py)
+- `pdf_era`: [`lib/pdf/summary.py`](#lib-pdf-summary-py)
 - `periodic_runs`: [`lib/pdf/records.py`](#lib-pdf-records-py)
 - `pieces_of`: [`lib/pdf/content.py`](#lib-pdf-content-py)
 - `PipelineResult`: [`lib/pdf/pipeline.py`](#lib-pdf-pipeline-py)
@@ -7700,7 +7762,7 @@ class MarkdownWriter:
 - `RunContext`: [`lib/pdf/runctx.py`](#lib-pdf-runctx-py)
 - `RUNNING_FOOTER_MAX_WORDS`: [`lib/pdf/types.py`](#lib-pdf-types-py)
 - `same_code`: [`lib/pdf/codepair.py`](#lib-pdf-codepair-py)
-- `sanitize_metadata`: [`lib/metadata_yaml/format.py`](#lib-metadata-yaml-format-py)
+- `sanitize_metadata`: [`lib/metadata_yaml/sanitize.py`](#lib-metadata-yaml-sanitize-py)
 - `SCHEMA`: [`lib/pdf/page_tables.py`](#lib-pdf-page-tables-py)
 - `score_report`: [`lib/golden_qa.py`](#lib-golden-qa-py)
 - `score_result`: [`lib/golden_qa.py`](#lib-golden-qa-py)
@@ -7736,7 +7798,6 @@ class MarkdownWriter:
 - `split_stacked_rows`: [`lib/pdf/validate.py`](#lib-pdf-validate-py)
 - `stage_source`: [`lib/golden_qa.py`](#lib-golden-qa-py)
 - `stitch_pages`: [`lib/pdf/select.py`](#lib-pdf-select-py)
-- `strip_body_metadata_text`: [`writers/markdown/normalizers.py`](#writers-markdown-normalizers-py)
 - `strip_boilerplate`: [`lib/html/extract.py`](#lib-html-extract-py)
 - `strip_format_chars`: [`lib/shared.py`](#lib-shared-py)
 - `strip_freeform_metadata_lines`: [`lib/shared.py`](#lib-shared-py)
@@ -7752,7 +7813,6 @@ class MarkdownWriter:
 - `strip_redundant_roles`: [`writers/markdown/blocks.py`](#writers-markdown-blocks-py)
 - `strip_redundant_tags`: [`lib/wording_cleanup.py`](#lib-wording-cleanup-py)
 - `strip_repeating`: [`lib/pdf/cleanup.py`](#lib-pdf-cleanup-py)
-- `strip_toc`: [`writers/markdown/normalizers.py`](#writers-markdown-normalizers-py)
 - `StrongSpan`: [`domain/span.py`](#domain-span-py)
 - `StructuralScore`: [`lib/golden_compare.py`](#lib-golden-compare-py)
 - `structure_body`: [`lib/pdf/structure.py`](#lib-pdf-structure-py)
@@ -7818,7 +7878,6 @@ class MarkdownWriter:
 - `words_in`: [`lib/pdf/pagecache.py`](#lib-pdf-pagecache-py)
 - `write_content_check_json_atomic`: [`lib/check_content.py`](#lib-check-content-py)
 - `write_element`: [`writers/markdown/blocks.py`](#writers-markdown-blocks-py)
-- `write_front_matter`: [`writers/markdown/front_matter.py`](#writers-markdown-front-matter-py)
 - `write_qa_json_atomic`: [`lib/pdf/qa.py`](#lib-pdf-qa-py)
 - `write_span`: [`writers/markdown/spans.py`](#writers-markdown-spans-py)
 - `write_spans`: [`writers/markdown/spans.py`](#writers-markdown-spans-py)

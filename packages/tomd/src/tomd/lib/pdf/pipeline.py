@@ -118,7 +118,7 @@ from tomd.lib.pdf.records import records_candidates
 from tomd.lib.pdf.scan import run_scan
 from tomd.lib.pdf.rowbands import merge_rule_bands
 from tomd.lib.pdf.levels import assign as assign_level
-from tomd.lib.pdf.summary import build as build_summary, generator as pdf_generator, header_comment, prompt_elements
+from tomd.lib.pdf.summary import build as build_summary, generator as pdf_generator, header_comment, pdf_era, prompt_elements
 
 __all__ = ["run_pipeline", "PipelineResult"]
 
@@ -3215,7 +3215,7 @@ def run_pipeline(
     # hidden text removed from the pages: listed in the summary and prompts (open question 4)
     hidden_regions = recorded_regions()
     ctx.discards.extend(hidden_discards(hidden_regions))
-    summary = build_summary(sections, ctx.discards, ctx.record.errors, pdf_generator(doc_metadata))
+    summary = build_summary(sections, ctx.discards, ctx.record.errors, pdf_generator(doc_metadata), pdf_era(doc_metadata))
     if hidden_regions:
         summary["visibility"] = hidden_summary(hidden_regions)
     if md.strip():

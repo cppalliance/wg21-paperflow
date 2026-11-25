@@ -71,3 +71,18 @@ def test_pipeline_returns_summary_comment_and_prompts():
     assert body.lstrip("\n").startswith("<!-- tomd:summary ")
     assert any(p.startswith("Summary of the tables") for p in r.prompts)
     json.dumps(r.summary)
+
+
+def test_pdf_era_reads_creation_year_and_format():
+    from tomd.lib.pdf.summary import pdf_era
+    assert pdf_era({"creationDate": "D:19960412093000", "format": "PDF 1.2"}) == {"created_year": 1996, "format": "PDF 1.2"}
+    assert pdf_era({"creationDate": "", "modDate": "D:2003"}) == {"created_year": 2003, "format": None}
+    assert pdf_era({"creationDate": "garbage"}) == {"created_year": None, "format": None}
+    assert pdf_era({}) == {"created_year": None, "format": None}
+
+
+def test_summary_carries_era():
+    from tomd.lib.pdf.summary import build
+    s = build([], [], [], "Word", {"created_year": 1997, "format": "PDF 1.3"})
+    assert s["era"] == {"created_year": 1997, "format": "PDF 1.3"}
+    assert build([], [], [], "Word")["era"] == {"created_year": None, "format": None}
