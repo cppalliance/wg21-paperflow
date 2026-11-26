@@ -1,6 +1,6 @@
 # tomd API surface
 
-123 modules, 94 classes, 327 functions, 95 methods, 391 fields. Typed: 969 of 1255 functions and methods (77%).
+124 modules, 94 classes, 328 functions, 95 methods, 391 fields. Typed: 979 of 1267 functions and methods (77%).
 
 ## Contents
 
@@ -84,6 +84,7 @@
 - [`lib/pdf/page_tables.py`](#lib-pdf-page-tables-py): combine, group_request, model_sections, model_tables, page_table_requests, render_page, request_id, section_boxes, GROUP_VERSION, INSTRUCTIONS, MAX_EDGE, MAX_GROUP_PAGES, ...
 - [`lib/pdf/pagecache.py`](#lib-pdf-pagecache-py): rawdict, words_in
 - [`lib/pdf/pipeline.py`](#lib-pdf-pipeline-py): PipelineResult, dropped_nomination_regions, run_pipeline
+- [`lib/pdf/plaintext.py`](#lib-pdf-plaintext-py): find_plaintext_tables
 - [`lib/pdf/poll.py`](#lib-pdf-poll-py): extract_poll_tables
 - [`lib/pdf/qa.py`](#lib-pdf-qa-py): QABatchResult, QAMetrics, compute_metrics, format_qa_report, run_qa_batch, write_qa_json_atomic
 - [`lib/pdf/records.py`](#lib-pdf-records-py): line_kind, periodic_runs, read_region, records_candidates
@@ -4552,9 +4553,46 @@ def run_pipeline(path: Path, *, ml_tables: bool = False, visualize: bool = False
     those tables instead when it has answers.
     labels inside vector figures render as pixels alongside body text.
     """
-    # calls: PipelineResult, images._VectorExtractionStats, _enforce_skip_contract, PipelineResult.for_skip, _is_slide_deck, _deck_tables, _is_standards_draft, visibility.remove_hidden_text, visibility.check_page, extract.extract_mupdf, extract.extract_spatial, cleanup.get_edge_items, +109 more
+    # calls: PipelineResult, images._VectorExtractionStats, _enforce_skip_contract, PipelineResult.for_skip, _is_slide_deck, _deck_tables, _is_standards_draft, visibility.remove_hidden_text, visibility.check_page, extract.extract_mupdf, extract.extract_spatial, cleanup.get_edge_items, +110 more
 
 # + 45 private module-level names
+```
+
+<a id="lib-pdf-plaintext-py"></a>
+
+## `lib/pdf/plaintext.py` ([source](../../src/tomd/lib/pdf/plaintext.py))
+
+Typed: 10 of 12 functions and methods (83%).
+
+```python
+"""Tables typed as plain text: monospace lines whose columns are lined up with spaces.
+
+  observation  in a monospace font every character has the same width, so a
+               column boundary is a vertical stripe of blank character
+               positions (2 or more wide) shared by consecutive lines;
+  hypothesis   lines that share such a stripe are rows of a table, the stripes
+               its column boundaries;
+  validation   aligned layout is not a table: a block whose first column is
+               "Label:" cells is a key/value block (title-page fields, an issue
+               header), a block whose lines end like statements or carry
+               comments is code, a block of symbols (/ \ | and box or arrow
+               characters) is a drawing, and a block of only two columns must open with
+               a header row that names its columns (words, no numbers or
+               references), because two-column lists, address blocks and
+               hanging indents line up the same way.
+
+Older WG21 papers (the 1990s) were typed this way; tomd's other readers see no
+table there. Only papers typed as plain text (mostly monospace) are read: in a
+typeset paper, monospace text is a code listing, and its alignment is code. Measured on 50 keyed 1990s papers before use. A block is a table
+candidate like any other ("plaintext").
+"""
+
+def find_plaintext_tables(blocks: list[Block]) -> list[TableCandidate]:
+    """Tables typed with spaces in monospace text, one candidate per block of lines."""
+    # calls: _mono, _char_width, _rows_of, _occupied, _chars, _stripes, _trimmed, _block_table
+    # called by: pipeline.run_pipeline
+
+# + 11 private module-level names
 ```
 
 <a id="lib-pdf-poll-py"></a>
@@ -4983,7 +5021,7 @@ def current() -> RunContext:
     as in unit tests) a detached context is returned, so recording never fails.
     """
     # calls: RunContext
-    # called by: airepair.apply_repair, classify.gate_tables, codepair.find_code_pairs, emit._join_hyphenated, emit.set_lexicon, extent.extend, flag.flag_possible_tables, pipeline._content_readings, pipeline._filter_sections_inside_vector_images, pipeline.run_pipeline, ruled._bands_to_table, ruled._column_ruled_tables, +10 more
+    # called by: airepair.apply_repair, classify.gate_tables, codepair.find_code_pairs, emit._join_hyphenated, emit.set_lexicon, extent.extend, flag.flag_possible_tables, pipeline._content_readings, pipeline._filter_sections_inside_vector_images, pipeline.run_pipeline, plaintext._block_table, ruled._bands_to_table, +11 more
 
 @contextlib.contextmanager
 def run_scope():
@@ -5222,7 +5260,7 @@ def remove_table_regions(blocks: list[Block], tables: list[Section]) -> list[Blo
     # calls: types.Block
     # called by: pipeline.run_pipeline
 
-def select_tables(tomd_sections: list[Section], ruled: list[TableCandidate], tagged: list[TableCandidate], blocks: list[Block], polls: list[TableCandidate] = (), rejected: list[TableCandidate] | None = None, codepairs: list[TableCandidate] = (), content: list[TableCandidate] = (), generator: str = 'unknown', judge_answers: Mapping[str, Mapping] | None = None, judge_requests: list[dict] | None = None) -> list[Section]:
+def select_tables(tomd_sections: list[Section], ruled: list[TableCandidate], tagged: list[TableCandidate], blocks: list[Block], polls: list[TableCandidate] = (), rejected: list[TableCandidate] | None = None, codepairs: list[TableCandidate] = (), content: list[TableCandidate] = (), generator: str = 'unknown', judge_answers: Mapping[str, Mapping] | None = None, judge_requests: list[dict] | None = None, plaintext: list[TableCandidate] = ()) -> list[Section]:
     """Choose one table per region from the three extractors.
 
     Primary version by source priority (tags, polls, ruling lines, text positions),
@@ -7521,6 +7559,7 @@ class MarkdownWriter:
 - `finalize_extraction`: [`lib/pdf/images.py`](#lib-pdf-images-py)
 - `find_code_pairs`: [`lib/pdf/codepair.py`](#lib-pdf-codepair-py)
 - `find_hidden_regions`: [`lib/pdf/cleanup.py`](#lib-pdf-cleanup-py)
+- `find_plaintext_tables`: [`lib/pdf/plaintext.py`](#lib-pdf-plaintext-py)
 - `find_source`: [`lib/golden_qa.py`](#lib-golden-qa-py)
 - `find_toc_indices`: [`lib/toc.py`](#lib-toc-py)
 - `fit`: [`lib/pdf/fit.py`](#lib-pdf-fit-py)

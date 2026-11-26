@@ -104,6 +104,7 @@ from tomd.lib.pdf.tagged import extract_tagged_tables
 from tomd.lib.pdf.ruled import extract_ruled_tables, page_hrules
 from tomd.lib.pdf.poll import extract_poll_tables
 from tomd.lib.pdf.codepair import find_code_pairs
+from tomd.lib.pdf.plaintext import find_plaintext_tables
 from tomd.lib.pdf.classify import gate_tables, withhold_trust
 from tomd.lib.pdf.content import content_candidates
 from tomd.lib.pdf.visibility import (check_page, discards as hidden_discards, hide_recorded,
@@ -1099,7 +1100,8 @@ _MARK_FALSE_POSITIVE = "a table the classifier judged not a table, kept as text"
 
 # Dropped nominations that get no possible-table mark: rules that say the area
 # is not a table at all, not a table read wrongly.
-_DROP_NO_MARK = ("no column gaps between rules", "too few rule bands", "monospace prose", "page furniture")
+_DROP_NO_MARK = ("no column gaps between rules", "too few rule bands", "monospace prose", "page furniture",
+                 "plain text, not a table")
 _DROP_NO_MARK_FLAGS = frozenset({"bullet-list", "numbered-list", "code-comment-column", "reference-list",
                                  "constant-first-column"})
 # A nominated area smaller than this (pt squared) is a glyph, not a table.
@@ -2572,6 +2574,12 @@ def run_pipeline(
     except Exception as exc:  # a failing table reader must not fail the paper: recorded
         current().reader_error("codepair", None, exc)
         code_pairs = []
+    # Table reader: tables typed as plain text, columns lined up with spaces in a monospace font.
+    try:
+        plain_tables = find_plaintext_tables(pre_detect_blocks)
+    except Exception as exc:  # a failing table reader must not fail the paper: recorded
+        current().reader_error("plaintext", None, exc)
+        plain_tables = []
     # What ordinary prose looks like in this document, for the region scan.
     current().record.doc_measure = doc_measure(page_words)
     current().hyphenates = doc_hyphenates(page_words)
@@ -2589,9 +2597,9 @@ def run_pipeline(
         try:
             tpages = {pg: tdoc[pg] for pg in range(tdoc.page_count) if pg not in page_rotations}
             content_tables = _content_readings(
-                tpages, ruled_tables + tagged_tables + poll_tables + code_pairs, tomd_sections,
+                tpages, ruled_tables + tagged_tables + poll_tables + code_pairs + plain_tables, tomd_sections,
                 pre_detect_blocks, page_rules)
-            readings = [c for c in ruled_tables + tagged_tables + poll_tables + code_pairs + content_tables
+            readings = [c for c in ruled_tables + tagged_tables + poll_tables + code_pairs + plain_tables + content_tables
                         if c.bboxes and all(pg in tpages for pg in c.pages)]
             try:
                 extend_readings(readings, tpages)
@@ -2600,7 +2608,8 @@ def run_pipeline(
             table_sections = select_tables(tomd_sections, ruled_tables, tagged_tables, pre_detect_blocks,
                                            poll_tables, rejected, code_pairs, content_tables,
                                            generator=pdf_generator(doc_metadata),
-                                           judge_answers=reading_judge, judge_requests=judge_reqs)
+                                           judge_answers=reading_judge, judge_requests=judge_reqs,
+                                           plaintext=plain_tables)
             try:
                 gate_tables(tdoc, tpages, table_sections)
             except Exception as exc:  # the gate only lowers trust; never fail on it, never silently

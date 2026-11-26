@@ -61,7 +61,7 @@ _RULE_FAMILY = (("prose", "prose"), ("split-code", "split_code"), ("ragged", "ra
                 ("heading", "crosses"), ("share their code", "no_same_code"), ("comment", "comments"),
                 ("furniture", "furniture"), ("sparse", "sparse"), ("toc", "toc"), ("list", "list"))
 _SOURCE_INFO = {"rules": "paths", "grid": "paths", "tags": "tree", "poll": "meaning", "tomd": "words",
-                "codepair": "words", "content": "words", "mark": "words"}
+                "codepair": "words", "plaintext": "words", "content": "words", "mark": "words"}
 
 
 def _inter(a, b) -> float:

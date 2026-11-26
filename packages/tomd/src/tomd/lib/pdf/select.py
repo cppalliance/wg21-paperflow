@@ -77,7 +77,7 @@ def _multiline_code_cells(cand: TableCandidate) -> bool:
 # positions are the weakest signal. Tags from a structure tree that MuPDF
 # reports as malformed rank just below the grid.
 _SOURCE_PRIORITY = {"tags": 0, "poll": 1, "grid": 2, "tags-malformed": 3, "rules": 4, "codepair": 5, "tomd": 6,
-                    "content": 7, "records": 8}
+                    "plaintext": 7, "content": 8, "records": 9}
 
 
 def _row_top(row) -> float | None:
@@ -1131,7 +1131,8 @@ def select_tables(tomd_sections: list[Section],
                   content: list[TableCandidate] = (),
                   generator: str = "unknown",
                   judge_answers: Mapping[str, Mapping] | None = None,
-                  judge_requests: list[dict] | None = None) -> list[Section]:
+                  judge_requests: list[dict] | None = None,
+                  plaintext: list[TableCandidate] = ()) -> list[Section]:
     """Choose one table per region from the three extractors.
 
     Primary version by source priority (tags, polls, ruling lines, text positions),
@@ -1161,7 +1162,8 @@ def select_tables(tomd_sections: list[Section],
     ruled = [c for c in stitch_pages(ruled, blocks, furniture) if "continuation-fragment" not in c.flags]
     codepairs = stitch_pages(list(codepairs), blocks, furniture) if codepairs else []
     content = stitch_pages(list(content), blocks, furniture) if content else []
-    cands = tagged + list(polls) + ruled + list(codepairs) + tomd + list(content)
+    plaintext = stitch_pages(list(plaintext), blocks, furniture) if plaintext else []
+    cands = tagged + list(polls) + ruled + list(codepairs) + plaintext + tomd + list(content)
     cands = cross_reader_continuation(cands, blocks, furniture)
     cands = [part for c in cands for part in split_at_headers(c)]
     join_split_words(cands, blocks)
@@ -1520,11 +1522,12 @@ _INFO = {
     "tags": {"rows": "tree", "cols": "tree", "members": "tree"},
     "poll": {"rows": "words", "cols": "pattern", "members": "words"},
     "codepair": {"rows": "words", "cols": "words", "members": "words"},
+    "plaintext": {"rows": "words", "cols": "words", "members": "words"},
     "records": {"rows": "meaning", "cols": "meaning", "members": "words"},
 }
 # the information type a source's region decision rests on (evidence record)
 _INFO_TYPE = {"tomd": "words", "rules": "paths", "grid": "paths", "tags": "tree", "poll": "meaning",
-              "codepair": "words", "content": "words", "records": "meaning"}
+              "codepair": "words", "plaintext": "words", "content": "words", "records": "meaning"}
 _EDGE = 0.25               # a table ending in the last quarter of the page text may continue
 
 
