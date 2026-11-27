@@ -35,6 +35,7 @@ import fitz
 from tomd.domain.elements import Confidence
 
 from .judge import ID_ROUND, SEP, _digest, answer_pick
+from .runctx import current
 from .select import _to_section
 from .types import Line, Section, Span, TableCandidate
 
@@ -114,6 +115,19 @@ def _valid(ans) -> list[dict]:
                 and all(isinstance(c, str) for r in rows for c in r)):
             out.append(t)
     return out
+
+
+_KEY_VALUE = 0.8           # a key/value block: this share of its label cells end with ":"
+
+
+def key_value_block(rows: list[list[str]]) -> bool:
+    """Label cells down the left ("Issue Number: | 654 | WP Section: | 17-27", a title block
+    repeated on every page): layout, not a data table. Label cells are the first column, and
+    the third in a table of four or more columns (two label/value pairs per row). On the
+    answer keys 2 of 2,287 tables have this shape, and 639 of 680 title-page blocks."""
+    labels = [r[k].strip() for r in rows for k in ((0, 2) if all(len(x) >= 4 for x in rows) else (0,))
+              if len(r) > k and r[k].strip()]
+    return bool(labels) and sum(c.endswith(":") for c in labels) >= _KEY_VALUE * len(labels)
 
 
 def _piece(table: Mapping, words: list[tuple[str, str, Box]], pool: dict, page_text: str, pg: int):
@@ -229,6 +243,9 @@ def model_sections(doc, render_doc, answers: Mapping[str, Mapping] | None, skip_
             pool.setdefault(t, []).append(i)
         page_text = "".join(t for t, _, _ in words)
         for ti, t in enumerate(tables):
+            if key_value_block(t["rows"]):
+                current().record.exclude(SOURCE, pg, (0, 0, 0, 0), "key/value block, not a table", "words")
+                continue
             got = _piece(t, words, pool, page_text, pg)
             if got is None:
                 continue

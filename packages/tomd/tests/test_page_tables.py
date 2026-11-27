@@ -159,3 +159,11 @@ def test_a_common_word_is_taken_near_the_table_not_from_the_header():
     secs = model_sections(doc, doc, _answers(doc, {0: [_table(_ROWS)]}))
     box = secs[0].metadata["region_bbox"][1]
     assert box[1] > 300
+
+
+def test_key_value_blocks_are_not_tables():
+    from tomd.lib.pdf.page_tables import key_value_block
+    assert key_value_block([["Issue Number:", "654", "WP Section:", "17-27"], ["Title:", "x", "Status:", "open"]])
+    assert key_value_block([["Document Number:", "P2473R1"], ["Date:", "2021-10-14"], ["Reply-to:", "A. B."]])
+    assert not key_value_block([["Name", "Affiliation"], ["Koenig, Andrew", "AT&T"]])
+    assert not key_value_block([["Clause 17:", "McKenna"], ["Clause 18:", "Henricson"], ["Total", "2"]])

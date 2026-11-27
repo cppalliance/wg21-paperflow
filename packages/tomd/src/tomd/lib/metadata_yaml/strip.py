@@ -429,6 +429,8 @@ def strip_pre_content_paragraphs(sections: list[Section]) -> int:
             break
         if sec.kind in (SectionKind.HEADING, SectionKind.TITLE):
             continue
+        if sec.kind == SectionKind.TABLE and max((len(r) for r in sec.columns or []), default=0) >= 3:
+            continue   # a table of three or more columns is content, not a title-page field block
         text = sec.text or ""
         if (len(text.split()) >= _BODY_PARA_MIN_WORDS
                 and not _looks_like_metadata_paragraph(text)):

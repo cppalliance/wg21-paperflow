@@ -200,6 +200,19 @@ class TestStripPreContentParagraphs:
         n = strip_pre_content_paragraphs(sections)
         assert n == 2
 
+    def test_a_wide_table_before_the_first_heading_is_kept(self):
+        """N0869 (1996): a 9-column review-comments table on page 1, above the first
+        content heading, is content, not a title-page field block."""
+        from tomd.lib.pdf.types import Span
+        cells = [[[Span(text=t)] for t in row] for row in (["No.", "Comment", "Author"], ["1", "Derived", "Eisenecker"])]
+        wide = make_section("No. | Comment | Author", kind=SectionKind.TABLE, page_num=0, columns=cells)
+        narrow = make_section("Doc No: | X3J16", kind=SectionKind.TABLE, page_num=0,
+                              columns=[[[Span(text="Doc No:")], [Span(text="X3J16")]]])
+        sections = [narrow, wide, make_section("1. Introduction", kind=SectionKind.HEADING, page_num=0),
+                    make_section("Body text.")]
+        assert strip_pre_content_paragraphs(sections) == 1
+        assert wide in sections and narrow not in sections
+
     def test_no_content_heading_no_strip(self):
         sections = [
             make_section("Random text", page_num=0),

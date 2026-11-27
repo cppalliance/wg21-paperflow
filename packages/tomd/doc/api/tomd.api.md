@@ -1,6 +1,6 @@
 # tomd API surface
 
-124 modules, 94 classes, 328 functions, 95 methods, 391 fields. Typed: 979 of 1267 functions and methods (77%).
+124 modules, 94 classes, 329 functions, 95 methods, 391 fields. Typed: 980 of 1268 functions and methods (77%).
 
 ## Contents
 
@@ -81,7 +81,7 @@
 - [`lib/pdf/judge.py`](#lib-pdf-judge-py): answer_pick, judge_request, norm_rows, prompt_text, region_readings, render_crops, CONFIDENT, CROP_DPI, ID_ROUND, INSTRUCTIONS, LETTERS, MAX_EDGE, ...
 - [`lib/pdf/levels.py`](#lib-pdf-levels-py): assign, cell_markers, comment, NAMES, SHOWN_FROM
 - [`lib/pdf/mono.py`](#lib-pdf-mono-py): classify_monospace, propagate_monospace
-- [`lib/pdf/page_tables.py`](#lib-pdf-page-tables-py): combine, group_request, model_sections, model_tables, page_table_requests, render_page, request_id, section_boxes, GROUP_VERSION, INSTRUCTIONS, MAX_EDGE, MAX_GROUP_PAGES, ...
+- [`lib/pdf/page_tables.py`](#lib-pdf-page-tables-py): combine, group_request, key_value_block, model_sections, model_tables, page_table_requests, render_page, request_id, section_boxes, GROUP_VERSION, INSTRUCTIONS, MAX_EDGE, ...
 - [`lib/pdf/pagecache.py`](#lib-pdf-pagecache-py): rawdict, words_in
 - [`lib/pdf/pipeline.py`](#lib-pdf-pipeline-py): PipelineResult, dropped_nomination_regions, run_pipeline
 - [`lib/pdf/plaintext.py`](#lib-pdf-plaintext-py): find_plaintext_tables
@@ -4320,7 +4320,7 @@ def propagate_monospace(mupdf_blocks: list[Block], spatial_blocks: list[Block], 
 
 ## `lib/pdf/page_tables.py` ([source](../../src/tomd/lib/pdf/page_tables.py))
 
-Typed: 10 of 17 functions and methods (58%).
+Typed: 11 of 18 functions and methods (61%).
 
 ```python
 """Tables read from the page image by an outside model (opt-in).
@@ -4367,6 +4367,14 @@ def group_request(tomd: list[Section], model: list[Section]) -> dict | None:
     # calls: _reading, section_boxes, judge._digest
     # called by: combine
 
+def key_value_block(rows: list[list[str]]) -> bool:
+    """Label cells down the left ("Issue Number: | 654 | WP Section: | 17-27", a title block
+    repeated on every page): layout, not a data table. Label cells are the first column, and
+    the third in a table of four or more columns (two label/value pairs per row). On the
+    answer keys 2 of 2,287 tables have this shape, and 639 of 680 title-page blocks.
+    """
+    # called by: model_sections
+
 def model_sections(doc, render_doc, answers: Mapping[str, Mapping] | None, skip_pages=()) -> list[Section]:
     """Every table in the answers as a section, in page order.
 
@@ -4374,7 +4382,7 @@ def model_sections(doc, render_doc, answers: Mapping[str, Mapping] | None, skip_
     the unmodified document whose page images the ids were made from.
     """
     # untyped: doc, render_doc, skip_pages
-    # calls: _valid, request_id, render_page, _norm, _piece, _section
+    # calls: _valid, request_id, render_page, _norm, key_value_block, runctx.current, _piece, _section
     # called by: model_tables, pipeline._page_model_tables
 
 def model_tables(doc, render_doc, answers: Mapping[str, Mapping] | None, existing: list[Section], skip_pages=()) -> list[Section]:
@@ -5021,7 +5029,7 @@ def current() -> RunContext:
     as in unit tests) a detached context is returned, so recording never fails.
     """
     # calls: RunContext
-    # called by: airepair.apply_repair, classify.gate_tables, codepair.find_code_pairs, emit._join_hyphenated, emit.set_lexicon, extent.extend, flag.flag_possible_tables, pipeline._content_readings, pipeline._filter_sections_inside_vector_images, pipeline.run_pipeline, plaintext._block_table, ruled._bands_to_table, +11 more
+    # called by: airepair.apply_repair, classify.gate_tables, codepair.find_code_pairs, emit._join_hyphenated, emit.set_lexicon, extent.extend, flag.flag_possible_tables, page_tables.model_sections, pipeline._content_readings, pipeline._filter_sections_inside_vector_images, pipeline.run_pipeline, plaintext._block_table, +12 more
 
 @contextlib.contextmanager
 def run_scope():
@@ -7642,6 +7650,7 @@ class MarkdownWriter:
 - `issue_for_stem`: [`lib/golden_qa.py`](#lib-golden-qa-py)
 - `join_split_words`: [`lib/pdf/select.py`](#lib-pdf-select-py)
 - `judge_request`: [`lib/pdf/judge.py`](#lib-pdf-judge-py)
+- `key_value_block`: [`lib/pdf/page_tables.py`](#lib-pdf-page-tables-py)
 - `KNOWN_GENERATORS`: [`lib/pdf/summary.py`](#lib-pdf-summary-py)
 - `KNOWN_SECTIONS`: [`lib/pdf/types.py`](#lib-pdf-types-py)
 - `label_figure_tables`: [`lib/pdf/figure_tables.py`](#lib-pdf-figure-tables-py)
