@@ -1,3 +1,10 @@
+#
+# Copyright (c) 2026 Rob Beeston (rob@cppalliance.org)
+#
+# Distributed under the Boost Software License, Version 1.0. (See accompanying
+# file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+#
+
 """Tests for lib.pdf.plaintext: tables typed with spaces in a monospace font."""
 
 from tomd.lib.pdf.plaintext import find_plaintext_tables

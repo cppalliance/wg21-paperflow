@@ -1,3 +1,10 @@
+#
+# Copyright (c) 2026 Rob Beeston (rob@cppalliance.org)
+#
+# Distributed under the Boost Software License, Version 1.0. (See accompanying
+# file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+#
+
 """Tables read from the page image by an outside model (opt-in).
 
 tomd makes no model calls. :func:`page_table_requests` lists one request per

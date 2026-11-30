@@ -693,7 +693,8 @@ def _grid_tables_in(page, page_num, chars, clip, drawings=()) -> list[TableCandi
         # every record in one band; where rules mark the body's rows, a band is one record
         grouped = False
         if len(rows) == 2:
-            rows = _split_keyed_band(rows)
+            key_cell = t.rows[-1].cells[0] if t.rows[-1].cells else None
+            rows = _split_keyed_band(rows, key_cell[2] if key_cell else None)
             grouped = len(rows) > 2
         closed = bool(drawings) and _closed_frame(tuple(t.bbox), drawings) and not _merged_holds_columns(t, chars)
         out.append(TableCandidate("grid", rows, {page_num: tuple(t.bbox)},
@@ -1147,6 +1148,7 @@ def _bands_to_table(page_num, in_x, bands, x0, x1, header_above,
 _CLOSING = set("{)]};,.")
 _UNFINISHED = set(",:(")
 _AT_EDGE = 1.5           # pt: a line ending this close to its column's right edge was broken there
+_WORD_SPACE = 2.0         # pt: a space before a word that would have fitted on the line above
 _GROUPED_MAX_WRAPS = 0.5  # this share of wrapped line breaks in the bands: one record per band
 _CODE_BODY = 0.8          # this share of monospace body text: a before/after code pair...
 _CODE_STATEMENTS = 0.3    # ...when this share of its lines has a brace or semicolon
@@ -1169,7 +1171,7 @@ def _first_word_width(ln) -> float:
 _KEY_MAX_WORDS = 3
 
 
-def _split_keyed_band(rows):
+def _split_keyed_band(rows, key_right: float | None = None):
     """A grid with a header rule and no rules in its body (2026-11-15): every record sits in
     the one body band. Where the first column is a key (each of its lines a short value of
     at most three words, on at least three lines), each key starts a record and the lines
@@ -1180,6 +1182,29 @@ def _split_keyed_band(rows):
     keys = [ln for ln in body[0] if ln.text.strip()] if body else []
     if len(keys) < 3 or any(len(ln.text.split()) > _KEY_MAX_WORDS for ln in keys) \
             or _code_body([ln for c in body for ln in c]):
+        return rows
+    # the key lines must be separate entries, not one key wrapped over lines
+    # ("memory" / "allocation" / "failure"): a break is a wrap when the next line
+    # goes on in lower case, its first word would have run past the column's right
+    # edge, and some other column has no value beside it. A digit or a capital
+    # ("8", "WG14") starts an entry, and so does a line every column has a value
+    # beside ("invoke cases | No | No | Variadics"); a line beside it that goes on
+    # in lower case continues a description, not a value.
+    if key_right is None:
+        return rows
+    order = sorted(keys, key=lambda ln: ln.bbox[1])
+    others = [cell for cell in body[1:] if cell]
+
+    def full_row(k) -> bool:
+        kc, kh = (k.bbox[1] + k.bbox[3]) / 2, k.bbox[3] - k.bbox[1]
+        # a value beside it, not a description going on in lower case
+        return all(any(abs((ln.bbox[1] + ln.bbox[3]) / 2 - kc) < 0.5 * kh
+                       and not ln.text.lstrip()[:1].islower() for ln in cell) for cell in others)
+
+    wrapped = sum(1 for a, b in zip(order, order[1:])
+                  if b.text.lstrip()[:1].islower() and not full_row(b)
+                  and key_right - a.bbox[2] < _first_word_width(b) + _WORD_SPACE)
+    if wrapped >= _GROUPED_MAX_WRAPS * (len(order) - 1):
         return rows
     tops = sorted(ln.bbox[1] for ln in keys)
     h = min(ln.bbox[3] - ln.bbox[1] for ln in keys)
@@ -1224,7 +1249,7 @@ def _split_grouped_bands(rows):
         room = right[c] - last[c][-1].bbox[2]
         if edge and room < _AT_EDGE:     # ran into the column's edge: a forced break ("read_som" / "e()")
             return True
-        return len(last[c][-1].text.split()) >= 2 and room < _first_word_width(lr[c][0]) + 2.0
+        return len(last[c][-1].text.split()) >= 2 and room < _first_word_width(lr[c][0]) + _WORD_SPACE
 
     def wraps(last, lr) -> bool:
         filled = [c for c in range(ncol) if lr[c]]
@@ -1269,7 +1294,11 @@ def _split_grouped_bands(rows):
             continue
         band = [line_rows[0]]
         for last, lr in zip(line_rows, line_rows[1:]):
-            if wraps(last, lr):
+            filled = [c for c in range(ncol) if lr[c]]
+            # a lone line in a later column continues that cell of the record above (an
+            # explicit line break in a description); a lone first-column line is a key
+            # and starts a record
+            if wraps(last, lr) or (len(filled) == 1 and filled[0] > 0 and band[-1][filled[0]]):
                 for c in range(ncol):
                     band[-1][c] = band[-1][c] + lr[c]
             else:

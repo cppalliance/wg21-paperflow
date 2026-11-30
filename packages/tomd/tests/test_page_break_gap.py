@@ -75,3 +75,29 @@ def test_split_code_is_counted_page_by_page():
     one_page = TableCandidate("rules", [[_cell(t, 1) for t in (r[0][0].text, r[1][0].text)] for r in rows],
                               {1: (0, 0, 300, 700)})
     assert "split-code" in table_flags(one_page)
+
+
+def test_short_prose_with_continued_is_text_between():
+    para = _block(2, (90, "The discussion continued with these results", 11.0))
+    assert _text_outside([para], 2, above=105)
+
+
+def test_continued_marker_lines_are_captions():
+    from tomd.lib.pdf.select import _continued_caption
+    for text in ("Table 3 - continued", "Continued from previous page", "Results (cont.)"):
+        assert _continued_caption(_block(2, (90, text, 11.0)).lines), text
+
+
+def test_a_repeated_header_the_join_dropped_still_counts_for_its_page():
+    from tomd.lib.pdf.select import table_flags
+    from tomd.lib.pdf.types import TableCandidate
+    # page 2 alone: header + 5 rows, one cut cell = 1/12, passes; joined without its
+    # repeated header the page would count 1/10 and fail
+    rows = [[_cell("Expression", 1), _cell("Notes", 1)]]
+    rows += [[_cell(f"f{i}()", 1), _cell("returns a value of the type", 1)] for i in range(6)]
+    rows += [[_cell(f"h{i}()", 2), _cell("returns a value of the type", 2)] for i in range(4)]
+    rows += [[_cell("k(b,", 2), _cell("returns a value", 2)]]
+    joined = TableCandidate("rules", rows, {1: (0, 0, 300, 700), 2: (0, 0, 300, 700)})
+    assert "split-code" in table_flags(joined)
+    joined.dropped_headers = {2: 1}
+    assert "split-code" not in table_flags(joined)

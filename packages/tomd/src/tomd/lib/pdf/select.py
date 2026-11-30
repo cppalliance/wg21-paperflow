@@ -454,6 +454,9 @@ def table_flags(cand: TableCandidate) -> list[str]:
         pg = next((ln.page_num for cell in raw for ln in cell if ln.text.strip()), None)
         split[pg][0] += sum(1 for c in r if c and _split_code_cell(c))
         split[pg][1] += ncol
+    # a header the join dropped as repeated still counts for its page, as it did alone
+    for pg, n in (getattr(cand, "dropped_headers", None) or {}).items():
+        split[pg][1] += n * ncol
     if any(s >= 2 or (n and s / n >= 0.1) for s, n in split.values()):
         flags.append("split-code")
     # A (nearly) constant row-key column is a margin label beside code.
@@ -706,9 +709,11 @@ def _footnotes(lines: list, blocks: list[Block], page: int) -> bool:
 
 
 def _continued_caption(lines: list) -> bool:
-    """At most three text rows that say the table continues."""
+    """At most three text rows that say the table continues: "(continued)", a line
+    opening with "Continued", or a caption label ("Table 3 ... continued"). The word
+    alone in prose ("the discussion continued ...") is not a caption."""
     rows = {round(ln.bbox[1]) for ln in lines}
-    return len(rows) <= 3 and bool(_CONT.search(" ".join(ln.text for ln in lines)))
+    return len(rows) <= 3 and bool(_CONT_CAPTION.search(" ".join(ln.text for ln in lines)))
 
 
 _DIGITS = re.compile(r"\d+")
@@ -784,8 +789,10 @@ def stitch_pages(cands: list[TableCandidate], blocks: list[Block],
                     and not _text_outside(blocks, last_pg, below=pb[3] + _REGION_MARGIN, furniture=furniture)
                     and not _text_outside(blocks, c.pages[0], above=cb[1] - _REGION_MARGIN, furniture=furniture)):
                 rows = list(c.rows)
+                dropped = dict(getattr(prev, "dropped_headers", None) or {})
                 if _same_header(c.text_rows()[0], prev.text_rows()[0]):
                     rows = rows[1:]                  # the header the PDF repeats
+                    dropped[c.pages[0]] = dropped.get(c.pages[0], 0) + 1
                 merged = False
                 if rows and prev.rows and not "".join(ln.text for ln in rows[0][0]).strip() \
                         and any("".join(ln.text for ln in cell).strip() for cell in rows[0][1:]):
@@ -798,6 +805,7 @@ def stitch_pages(cands: list[TableCandidate], blocks: list[Block],
                     prev_rows = prev.rows
                 joined = _carry(TableCandidate(prev.source, prev_rows + rows, {**prev.bboxes, **c.bboxes}), prev)
                 joined.flags = list(prev.flags)
+                joined.dropped_headers = dropped
                 # the pieces, so each can be verified on its own page and the join reversed
                 pieces = list(getattr(prev, "pieces", None) or [(last_pg, 0, len(prev.rows))])
                 pieces.append((c.pages[0], len(prev_rows), len(prev_rows) + len(rows)))
@@ -857,10 +865,13 @@ def cross_reader_continuation(cands: list[TableCandidate], blocks: list[Block],
         if best is None:
             continue
         rows = list(best.rows)
+        dropped = dict(getattr(a, "dropped_headers", None) or {})
         if _same_header(best.text_rows()[0], a.text_rows()[0]):
             rows = rows[1:]
+            dropped[best.pages[0]] = dropped.get(best.pages[0], 0) + 1
         joined = _carry(TableCandidate(a.source, list(a.rows) + rows, {**a.bboxes, **best.bboxes}), a)
         joined.flags = list(a.flags) + ["cross-reader"]
+        joined.dropped_headers = dropped
         joined.pieces = list(getattr(a, "pieces", None) or [(pa, 0, len(a.rows))]) + \
             [(best.pages[0], len(a.rows), len(a.rows) + len(rows))]
         current().record.feature(a.source, best.pages[0], best.bboxes[best.pages[0]],
@@ -874,6 +885,8 @@ def cross_reader_continuation(cands: list[TableCandidate], blocks: list[Block],
 
 
 _CONT = re.compile(r"\((cont(inued|\.|'d)?)\)|\bcontinued\b", re.I)
+_CONT_CAPTION = re.compile(r"\((cont(inued|\.|'d)?)\)|^\s*continued\b"
+                           r"|^\s*(table|tab\.|listing)\s*[\w.:-]+.*\bcontinued\b", re.I)
 
 
 def _norm_header(row) -> list[str]:

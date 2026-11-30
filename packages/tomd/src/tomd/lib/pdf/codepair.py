@@ -37,6 +37,7 @@ _MONO_SHARE = 0.8          # a monospace piece: this share of its characters
 _PIECE_GAP = 12.0          # a wider gap inside a pdf line separates two pieces
 _JOIN_GAP = 1.8            # lines join a block across gaps below this many line heights
 _OVERLAP = 0.5             # vertical overlap, share of the shorter block
+_RULE_SLACK = 1.0          # pt: a rule this close to a gap's edge still lies in the gap
 _SAME_CODE = 0.3           # trigram overlap coefficient: "doing the same thing"
 _COMMENTS = 0.7            # a right block this share comments is an annotation column
 _LABEL_REACH = 30.0        # a label sits at most this far above its block
@@ -136,7 +137,7 @@ def _bridged(blocks: list[list[Line]], rest: list[Line], rules=()) -> list[list[
                 if any(lo < (ln.bbox[1] + ln.bbox[3]) / 2 < hi and ln.bbox[0] < x1 and ln.bbox[2] > x0
                        for ln in rest):
                     break                             # text in the gap: a new block
-                if any(lo - 1 <= y <= hi + 1 and rx0 <= x1 and rx1 >= x0 for y, rx0, rx1 in rules):
+                if any(lo - _RULE_SLACK <= y <= hi + _RULE_SLACK and rx0 <= x1 and rx1 >= x0 for y, rx0, rx1 in rules):
                     break
                 h = max(ln.bbox[3] - ln.bbox[1] for ln in a + c)
                 if hi - lo <= _JOIN_GAP * h:

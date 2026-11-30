@@ -1,3 +1,10 @@
+#
+# Copyright (c) 2026 Rob Beeston (rob@cppalliance.org)
+#
+# Distributed under the Boost Software License, Version 1.0. (See accompanying
+# file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+#
+
 """Outside table/not-table answers: requests out, vetoes in (tomd.lib.pdf.table_gate)."""
 from tomd.lib.pdf.table_gate import gate_id, gate_requests, inside_vetoed, veto_tables, vetoed_boxes
 from tomd.lib.pdf.types import Section, SectionKind
@@ -43,3 +50,11 @@ def test_inside_vetoed_uses_the_centre_on_the_same_page():
     assert not inside_vetoed(1, (150, 150, 250, 250), boxes)
     assert not inside_vetoed(2, (0, 0, 120, 120), boxes)
 
+
+
+def test_docling_tables_in_a_vetoed_area_are_not_rebuilt():
+    from tomd.lib.pdf.pipeline import _docling_outside
+    found = {1: [{"bbox": (0, 0, 100, 100)}, {"bbox": (0, 300, 100, 400)}]}
+    out = _docling_outside(found, [(1, (0.0, 0.0, 200.0, 200.0))])
+    assert out == {1: [{"bbox": (0, 300, 100, 400)}]}
+    assert _docling_outside(found, []) is found

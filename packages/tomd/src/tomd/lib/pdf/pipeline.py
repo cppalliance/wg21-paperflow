@@ -123,6 +123,8 @@ from tomd.lib.pdf.summary import build as build_summary, generator as pdf_genera
 
 __all__ = ["run_pipeline", "PipelineResult"]
 
+_VETO_PAGES_SHOWN = 12        # vetoed-table pages listed in the discards note
+
 _log = logging.getLogger(__name__)
 
 _STANDALONE_PAGE_RE = re.compile(r"^\d{1,4}$")
@@ -2155,6 +2157,14 @@ def _in_run_scope(fn):
     return wrapper
 
 
+def _docling_outside(docling_tables: dict[int, list[dict]], vboxes) -> dict[int, list[dict]]:
+    """Docling's tables whose centre lies in no vetoed piece."""
+    if not vboxes:
+        return docling_tables
+    return {pg: [t for t in tbls if not inside_vetoed(pg, t["bbox"], vboxes)]
+            for pg, tbls in docling_tables.items()}
+
+
 @_in_run_scope
 def run_pipeline(
     path: Path,
@@ -2705,7 +2715,7 @@ def run_pipeline(
         possible_tables = [r for r in possible_tables if not inside_vetoed(r[0], r[1], vboxes)]
         current().discards.append(("vetoed tables", f"{len(vetoed)} table(s) the outside answers call "
                                    "not a table; their text stays prose", "; ".join(
-                                       f"p{pg + 1}" for pg, _ in vboxes[:12])))
+                                       f"p{pg + 1}" for pg, _ in vboxes[:_VETO_PAGES_SHOWN])))
 
     # --- Optional Docling ML table processing ---
     # When ml_tables=True and Docling is available:
@@ -2727,9 +2737,21 @@ def run_pipeline(
                 table_sections, all_mupdf_blocks, docling_tables
             )
 
-            new_tables, all_mupdf_blocks = _discover_tables_with_docling(
-                docling_tables, all_mupdf_blocks, table_sections
+            # A vetoed area is not rebuilt; a table only Docling found is gated
+            # like any other, before its text leaves the prose.
+            found = _docling_outside(docling_tables, vboxes)
+            new_tables, consumed = _discover_tables_with_docling(
+                found, all_mupdf_blocks, table_sections
             )
+            gate_reqs += gate_requests(new_tables)
+            new_tables, more = veto_tables(new_tables, table_gate)
+            if more:
+                vetoed += more
+                vboxes = vetoed_boxes(vetoed)
+                new_tables, consumed = _discover_tables_with_docling(
+                    _docling_outside(found, vboxes), all_mupdf_blocks, table_sections
+                )
+            all_mupdf_blocks = consumed
             if new_tables:
                 table_sections.extend(new_tables)
                 all_spatial_blocks = exclude_table_regions(
@@ -2777,7 +2799,8 @@ def run_pipeline(
     # body structuring, so a mark is on the final section (code lines merged
     # into one block keep it).
     flag_possible_tables(sections, possible_tables)
-    flag_possible_tables(sections, outside_view_regions(sections))
+    flag_possible_tables(sections, [r for r in outside_view_regions(sections)
+                                    if not inside_vetoed(r[0], r[1], vboxes)])
 
     # Glyph placeholders that attached (before structure ran) to a line
     # now classified CODE or folded into a TABLE are removed: a U+FFFD in

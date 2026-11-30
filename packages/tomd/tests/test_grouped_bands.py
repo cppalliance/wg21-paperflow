@@ -123,7 +123,7 @@ def test_single_band_grid_splits_at_each_key():
                  (0, "8", 32), (1, "MaxTeach", 32), (2, "Easy to teach", 32),
                  (2, "and to learn", 44),
                  (0, "16", 56), (1, "MaxTest", 56), (2, "Facilitates testing", 56))
-    out = _split_keyed_band([HEADER, body])
+    out = _split_keyed_band([HEADER, body], key_right=110.0)
     assert _texts(out)[1:] == [["5", "IsConsPre", "Consistent with current practice"],
                                ["8", "MaxTeach", "Easy to teach and to learn"],
                                ["16", "MaxTest", "Facilitates testing"]]
@@ -135,4 +135,45 @@ def test_single_band_grid_without_a_key_column_stays_whole():
     body = _band((0, "User calls A.release()", 20), (1, "User retires A", 20),
                  (0, "A's count goes from 1 to 0", 32), (1, "User retires B", 32),
                  (0, "A is automatically retired", 44), (1, "User retires C", 44))
-    assert _texts(_split_keyed_band([HEADER, body])) == _texts([HEADER, body])
+    assert _texts(_split_keyed_band([HEADER, body], key_right=110.0)) == _texts([HEADER, body])
+
+
+def test_a_lone_continuation_line_stays_with_its_record():
+    # an explicit line break after a short word: "Graph" / "type" in the description column
+    body = _band((0, "G", 20), (1, "graph_t", 20), (2, "Graph", 20),
+                 (2, "type", 32),
+                 (0, "GV", 44), (1, "value_t", 44), (2, "Graph value", 44),
+                 (0, "E", 56), (1, "edge_t", 56), (2, "Edge", 56))
+    out = _split_grouped_bands([HEADER, body])
+    assert _texts(out)[1:] == [["G", "graph_t", "Graph type"], ["GV", "value_t", "Graph value"],
+                               ["E", "edge_t", "Edge"]]
+
+
+def _keyed(*keys, beside=None):
+    beside = beside or [f"Text {i}" for i in range(len(keys))]
+    body = [[_ln(k, 0, 20 + 12 * i) for i, k in enumerate(keys)],
+            [_ln(b, 1, 20 + 12 * i) for i, b in enumerate(beside)], []]
+    return [HEADER, body]
+
+
+def test_a_key_column_splits_into_records():
+    from tomd.lib.pdf.ruled import _split_keyed_band
+    out = _split_keyed_band(_keyed("WG11", "WG14", "WG21"), key_right=110.0)
+    assert _texts(out)[1:] == [["WG11", "Text 0", ""], ["WG14", "Text 1", ""], ["WG21", "Text 2", ""]]
+
+
+def test_one_key_wrapped_over_lines_stays_whole():
+    from tomd.lib.pdf.ruled import _split_keyed_band
+    # a narrow key column: "allocation" would not have fitted after "memory"; the
+    # description beside it wraps too
+    rows = _keyed("memory", "allocation", "failure", beside=["Raised when the", "allocator cannot", "obtain memory"])
+    assert _texts(_split_keyed_band(rows, key_right=62.0)) == _texts(rows)
+
+
+def test_lower_case_keys_with_a_value_beside_each_split():
+    from tomd.lib.pdf.ruled import _split_keyed_band
+    keys = ("visit invoke", "invoke cases", "apply cases")
+    body = [[_ln(k, 0, 20 + 12 * i) for i, k in enumerate(keys)],
+            [_ln(v, 1, 20 + 12 * i) for i, v in enumerate(("No", "Yes", "No"))], []]
+    out = _split_keyed_band([HEADER, body], key_right=62.0)
+    assert _texts(out)[1:] == [["visit invoke", "No", ""], ["invoke cases", "Yes", ""], ["apply cases", "No", ""]]

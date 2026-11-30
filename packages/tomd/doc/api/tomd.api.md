@@ -1,6 +1,6 @@
 # tomd API surface
 
-124 modules, 94 classes, 329 functions, 95 methods, 391 fields. Typed: 980 of 1268 functions and methods (77%).
+124 modules, 94 classes, 329 functions, 95 methods, 391 fields. Typed: 980 of 1269 functions and methods (77%).
 
 ## Contents
 
@@ -4463,7 +4463,7 @@ def words_in(page, bbox):
 
 ## `lib/pdf/pipeline.py` ([source](../../src/tomd/lib/pdf/pipeline.py))
 
-Typed: 30 of 48 functions and methods (62%).
+Typed: 30 of 49 functions and methods (61%).
 
 ```python
 """PDF to Markdown converter - pipeline entry point."""
@@ -4561,9 +4561,9 @@ def run_pipeline(path: Path, *, ml_tables: bool = False, visualize: bool = False
     those tables instead when it has answers.
     labels inside vector figures render as pixels alongside body text.
     """
-    # calls: PipelineResult, images._VectorExtractionStats, _enforce_skip_contract, PipelineResult.for_skip, _is_slide_deck, _deck_tables, _is_standards_draft, visibility.remove_hidden_text, visibility.check_page, extract.extract_mupdf, extract.extract_spatial, cleanup.get_edge_items, +110 more
+    # calls: PipelineResult, images._VectorExtractionStats, _enforce_skip_contract, PipelineResult.for_skip, _is_slide_deck, _deck_tables, _is_standards_draft, visibility.remove_hidden_text, visibility.check_page, extract.extract_mupdf, extract.extract_spatial, cleanup.get_edge_items, +111 more
 
-# + 45 private module-level names
+# + 46 private module-level names
 ```
 
 <a id="lib-pdf-plaintext-py"></a>
@@ -5769,7 +5769,7 @@ def gate_requests(tables: list[Section]) -> list[dict]:
 def inside_vetoed(page: int, bbox, boxes) -> bool:
     """The centre of ``bbox`` lies in a vetoed piece on the same page."""
     # untyped: bbox, boxes
-    # called by: pipeline.run_pipeline
+    # called by: pipeline._docling_outside, pipeline.run_pipeline
 
 def veto_tables(tables: list[Section], answers: Mapping[str, bool] | None) -> tuple[list[Section], list[Section]]:
     """Split ``tables`` into (kept, vetoed) by the answers."""
