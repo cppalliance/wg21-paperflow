@@ -1,15 +1,11 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-# Path dependencies inside the workspace directory would otherwise be
-# adopted as members and inherit *this* root's workspace tables; the nested
-# runvil checkout is its own workspace.
-exclude = ["vendor/runvil"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.89"
+rust-version = "1.95"
 license = "BSL-1.0"
 repository = "https://github.com/cppalliance/wg21-paperflow"
 
