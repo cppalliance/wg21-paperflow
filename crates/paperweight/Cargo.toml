@@ -13,12 +13,10 @@ workspace = true
 [dependencies]
 anyhow = "1.0.104"
 clap = { version = "4.6.6", features = ["derive"] }
-# The runvil harness and its gateway client, vendored through the
-# vendor/runvil submodule and pinned to the commit the crate is built against.
-harness-gateway-client = { path = "../../vendor/runvil/crates/harness-gateway-client" }
+harness-gateway-client = { git = "https://github.com/cppalliance/runvil-harness.git", rev = "db4cf1f4adbda68ca7ed8a22fa8df794110b5d97" }
 paperstore = { version = "0.1.0", path = "../paperstore" }
 paperstore-sqlite = { version = "0.1.0", path = "../paperstore-sqlite" }
-runvil = { path = "../../vendor/runvil/crates/runvil" }
+runvil = { git = "https://github.com/cppalliance/runvil-harness.git", rev = "db4cf1f4adbda68ca7ed8a22fa8df794110b5d97" }
 serde_json = "1"
 tokio = { version = "1.53.1", features = ["rt", "macros", "signal", "fs", "sync", "time"] }
 

@@ -56,11 +56,9 @@ Get the binary in one of two ways:
 - Download `paperweight-<tag>-x86_64-unknown-linux-gnu.tar.gz` from a paperflow
   release (x86_64 Linux only).
 - Build it. Install [rustup](https://rustup.rs/); the toolchain pinned in
-  `rust-toolchain.toml` installs itself on first use. runvil is vendored
-  as the `vendor/runvil` submodule:
+  `rust-toolchain.toml` installs itself on first use:
 
   ```bash
-  git submodule update --init
   cargo build --release -p paperweight   # target/release/paperweight
   ```
 
@@ -84,8 +82,8 @@ paperweight P4003R2
   `Weight:`.
 - `paperweight --help` lists the rest.
 
-To move runvil, check out the new commit inside `vendor/runvil`,
-fix the crate against it, and commit both in one PR.
+To move runvil, update the `rev` of the runvil dependencies in
+`crates/paperweight/Cargo.toml`, fix the crate against it, and commit both in one PR.
 
 ## Tests
 
