@@ -38,6 +38,7 @@ from cli.orchestrator import convert_one_paper
 from cli.page_tables import PageTablesClient, make_page_tables
 from cli.reading_judge import JudgeClient, make_judge
 from cli.targets import MONTH_RE, resolve_pid
+from cli.vision import DEFAULT_ANTHROPIC_MODEL, DEFAULT_PROVIDER, resolve_vision_config
 from mailing.download import content_length, default_client, download_paper
 from mailing.scrape import discover_years, fetch_all_mailings_for_year
 from paperstore import parse_authors_raw
@@ -375,6 +376,8 @@ async def run_convert(
     whiteout_text: bool = False,
     judge_tables: str = "off",
     page_tables: str = "off",
+    vision_provider: str = DEFAULT_PROVIDER,
+    vision_model: str | None = None,
     on_progress: ProgressCallback | None = None,
 ) -> dict:
     """Convert staged source files to markdown. Workers run in threads.
@@ -428,8 +431,28 @@ async def run_convert(
             markdown_path=row.markdown_path,
         )
 
-    judge_client = JudgeClient() if judge_tables == "live" else None
-    pages_client = PageTablesClient() if page_tables == "live" else None
+    vision_active = (
+        judge_tables != "off"
+        or page_tables != "off"
+        or vision_provider != DEFAULT_PROVIDER
+        or vision_model is not None
+    )
+    resolved_provider, resolved_model = (
+        resolve_vision_config(vision_provider, vision_model)
+        if vision_active
+        else (DEFAULT_PROVIDER, None)
+    )
+
+    judge_client = (
+        JudgeClient(model=resolved_model, provider=resolved_provider)
+        if judge_tables == "live"
+        else None
+    )
+    pages_client = (
+        PageTablesClient(model=resolved_model, provider=resolved_provider)
+        if page_tables == "live"
+        else None
+    )
     # live judging waits on model calls, one per disagreeing table region;
     # live page tables, one per page
     timeout = 3600 if page_tables == "live" else 900 if judge_tables == "live" else 120
@@ -454,8 +477,14 @@ async def run_convert(
                         paper,
                         extract_vector=extract_vector,
                         whiteout_text=whiteout_text,
-                        judge=make_judge(judge_tables, judge_cache, judge_client),
-                        page_tables=make_page_tables(page_tables, pages_cache, pages_client),
+                        judge=make_judge(
+                            judge_tables, judge_cache, judge_client,
+                            model=resolved_model or DEFAULT_ANTHROPIC_MODEL,
+                        ),
+                        page_tables=make_page_tables(
+                            page_tables, pages_cache, pages_client,
+                            model=resolved_model or DEFAULT_ANTHROPIC_MODEL,
+                        ),
                     ),
                     timeout=timeout,
                 )

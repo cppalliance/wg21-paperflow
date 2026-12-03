@@ -105,7 +105,7 @@ def test_run_convert_live_persists_new_answers_and_off_passes_no_judge(store, tm
     store.write_intermediate(pid, "judge", old)
     pdf = _pdf(tmp_path)
     client, msgs = _client('{"pick": "B", "confidence": "high", "why": "w"}')
-    monkeypatch.setattr("cli.jobs.JudgeClient", lambda: client)
+    monkeypatch.setattr("cli.jobs.JudgeClient", lambda **_kw: client)
     seen = {}
 
     def _stub(_paper, judge=None, **_kw):

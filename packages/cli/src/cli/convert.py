@@ -15,6 +15,7 @@ import sys
 
 from cli.jobs import run_content_check, run_convert, _CONTENT_CHECK_TIMEOUT
 from cli.progress import make_progress_handler
+from cli.vision import DEFAULT_PROVIDER, resolve_vision_config
 from paperstore.backend import StorageBackend
 from paperstore.stages import STAGES
 
@@ -33,22 +34,42 @@ def command(args: argparse.Namespace, backend: StorageBackend) -> int:
     whiteout_text = getattr(args, "vector_whiteout_text", False)
     judge_tables = getattr(args, "judge_tables", "off") or "off"
     page_tables = getattr(args, "page_tables", "off") or "off"
+    vision_provider = getattr(args, "vision_provider", DEFAULT_PROVIDER) or DEFAULT_PROVIDER
+    vision_model = getattr(args, "vision_model", None)
+
+    if (
+        judge_tables != "off"
+        or page_tables != "off"
+        or vision_provider != DEFAULT_PROVIDER
+        or vision_model is not None
+    ):
+        try:
+            resolve_vision_config(vision_provider, vision_model)
+        except ValueError as exc:
+            print(f"paperflow convert: {exc}", file=sys.stderr)
+            return 1
 
     progress_ctx, on_progress = make_progress_handler("Convert")
 
-    with progress_ctx:
-        result = asyncio.run(
-            run_convert(
-                targets, backend,
-                force=force,
-                concurrency=concurrency,
-                extract_vector=extract_vector,
-                whiteout_text=whiteout_text,
-                judge_tables=judge_tables,
-                page_tables=page_tables,
-                on_progress=on_progress,
+    try:
+        with progress_ctx:
+            result = asyncio.run(
+                run_convert(
+                    targets, backend,
+                    force=force,
+                    concurrency=concurrency,
+                    extract_vector=extract_vector,
+                    whiteout_text=whiteout_text,
+                    judge_tables=judge_tables,
+                    page_tables=page_tables,
+                    vision_provider=vision_provider,
+                    vision_model=vision_model,
+                    on_progress=on_progress,
+                )
             )
-        )
+    except (ValueError, RuntimeError) as exc:
+        print(f"paperflow convert: {exc}", file=sys.stderr)
+        return 1
 
     succeeded = result["succeeded"]
     failed = result["failed"]

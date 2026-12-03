@@ -25,11 +25,17 @@ import logging
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
+from cli.vision import (
+    DEFAULT_ANTHROPIC_MODEL,
+    DEFAULT_PROVIDER,
+    ask_openrouter,
+    get_openrouter_api_key,
+)
 from tomd.lib.pdf.judge import LETTERS, prompt_text, render_crops
 
 logger = logging.getLogger(__name__)
 
-MODEL = "claude-opus-5-5"
+MODEL = DEFAULT_ANTHROPIC_MODEL
 EFFORT = "medium"
 MAX_TOKENS = 4096
 MODES = ("off", "cache", "live")
@@ -42,22 +48,33 @@ def cache_key(model: str, req: Mapping) -> str:
 class JudgeClient:
     """Asks the model to pick a reading. Credentials come from the environment, never logged."""
 
-    def __init__(self, model: str = MODEL, effort: str = EFFORT, client=None):
-        if client is None:
-            try:
-                import anthropic
-            except ImportError as exc:  # live mode only: the cache mode needs no SDK
-                raise RuntimeError("live table judging needs the 'anthropic' package installed") from exc
-            client = anthropic.Anthropic()
-        self.model, self.effort, self._client = model, effort, client
+    def __init__(
+        self,
+        model: str = MODEL,
+        effort: str = EFFORT,
+        client=None,
+        provider: str = DEFAULT_PROVIDER,
+        api_key: str | None = None,
+    ):
+        self.model, self.effort, self.provider = model, effort, provider
+        if provider == "openrouter":
+            self._api_key = api_key if api_key is not None else get_openrouter_api_key()
+            self._client = client
+        elif provider == "anthropic":
+            if client is None:
+                try:
+                    import anthropic
+                except ImportError as exc:  # live mode only: the cache mode needs no SDK
+                    raise RuntimeError("live table judging needs the 'anthropic' package installed") from exc
+                client = anthropic.Anthropic()
+            self._api_key = None
+            self._client = client
+        else:
+            raise ValueError(f"Unsupported vision provider: {provider!r}")
 
     def ask(self, images: list[bytes], req: Mapping) -> dict | None:
         """The answer for one request, or None when the model gives no usable one."""
         letters = list(LETTERS[:len(req["readings"])])
-        content = [{"type": "image", "source": {"type": "base64", "media_type": "image/png",
-                                                 "data": base64.standard_b64encode(png).decode("ascii")}}
-                   for png in images]
-        content.append({"type": "text", "text": prompt_text(req)})
         schema = {
             "type": "object",
             "properties": {
@@ -68,6 +85,23 @@ class JudgeClient:
             "required": ["pick", "confidence", "why"],
             "additionalProperties": False,
         }
+        if self.provider == "openrouter":
+            raw = ask_openrouter(
+                images,
+                prompt_text(req),
+                model=self.model,
+                schema=schema,
+                schema_name="reading_judge",
+                max_tokens=MAX_TOKENS,
+                api_key=self._api_key,
+                http_client=self._client,
+            )
+            return parse_answer(raw, letters) if raw is not None else None
+
+        content = [{"type": "image", "source": {"type": "base64", "media_type": "image/png",
+                                                 "data": base64.standard_b64encode(png).decode("ascii")}}
+                   for png in images]
+        content.append({"type": "text", "text": prompt_text(req)})
         try:
             msg = self._client.messages.create(
                 model=self.model,
@@ -125,10 +159,15 @@ def resolve(source_path: Path, requests: list[Mapping], cache: dict,
     return answers
 
 
-def make_judge(mode: str, cache: dict | None, client: JudgeClient | None
-               ) -> Callable[[Path, list[Mapping]], dict[str, dict]] | None:
+def make_judge(
+    mode: str,
+    cache: dict | None,
+    client: JudgeClient | None,
+    model: str = MODEL,
+) -> Callable[[Path, list[Mapping]], dict[str, dict]] | None:
     """The judge callable ``convert_one_paper`` takes, or None when judging is off."""
     if mode == "off" or cache is None:
         return None
-    return lambda source_path, requests: resolve(source_path, requests, cache,
-                                                 client if mode == "live" else None)
+    return lambda source_path, requests: resolve(
+        source_path, requests, cache, client if mode == "live" else None, model=model
+    )

@@ -104,7 +104,7 @@ _COMMANDS = {
 _VERB_FLAGS: dict[str, set[str]] = {
     "mailing":   {"force"},
     "download":  {"force", "concurrency"},
-    "convert":   {"force", "concurrency", "check_content", "check_content_json", "keep_downstream", "yes", "extract_vector_images", "vector_whiteout_text", "judge_tables", "page_tables"},
+    "convert":   {"force", "concurrency", "check_content", "check_content_json", "keep_downstream", "yes", "extract_vector_images", "vector_whiteout_text", "judge_tables", "page_tables", "vision_provider", "vision_model"},
     "full":      {"force", "verify", "concurrency", "extract_vector_images", "vector_whiteout_text"},
     "agora":     {"debug", "trace", "step", "force", "no_research"},
     "assay":     {"debug", "trace", "step", "force", "rerender"},
@@ -181,8 +181,19 @@ _FLAG_DEFS: list[dict] = [
               "tomd adds those it found no table for, with the page's own words, "
               "and converts the tables of a paper it would skip (slide deck, long draft). 'cache' "
               "uses only answers stored in <pid>.pagetables.json; 'live' also asks "
-              "the model on a miss (needs Claude API credentials, and costs about "
-              "$0.02 per page) and stores the answer."),
+              "the model on a miss (needs vision API credentials, and costs about "
+              "$0.02 per page on Opus) and stores the answer."),
+    dict(name="vision_provider", flags=["--vision-provider"],
+         choices=["anthropic", "openrouter"], default="anthropic",
+         help="On convert: vision model provider for --judge-tables and --page-tables. "
+              "'anthropic' uses ANTHROPIC_API_KEY (default); 'openrouter' uses "
+              "OPENROUTER_API_KEY and requires --vision-model."),
+    dict(name="vision_model", flags=["--vision-model"],
+         default=None, metavar="MODEL",
+         help="On convert: vision model ID for --judge-tables and --page-tables "
+              "(also selects the cache namespace in 'cache' mode). Defaults to "
+              "claude-opus-5-5 for anthropic; required for openrouter "
+              "(e.g. google/gemini-2.5-pro or anthropic/claude-sonnet-4)."),
 ]
 
 _PAPER_ID_RE = re.compile(r"^[PND]\d{3,5}(R\d+)?$", re.IGNORECASE)

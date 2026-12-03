@@ -24,11 +24,17 @@ import logging
 from collections.abc import Callable
 from pathlib import Path
 
+from cli.vision import (
+    DEFAULT_ANTHROPIC_MODEL,
+    DEFAULT_PROVIDER,
+    ask_openrouter,
+    get_openrouter_api_key,
+)
 from tomd.lib.pdf.page_tables import INSTRUCTIONS, SCHEMA, page_table_requests, render_page
 
 logger = logging.getLogger(__name__)
 
-MODEL = "claude-opus-5-5"
+MODEL = DEFAULT_ANTHROPIC_MODEL
 EFFORT = "medium"
 MAX_TOKENS = 32000
 MODES = ("off", "cache", "live")
@@ -41,17 +47,45 @@ def cache_key(model: str, req_id: str) -> str:
 class PageTablesClient:
     """Asks the model for the tables on one page. Credentials come from the environment, never logged."""
 
-    def __init__(self, model: str = MODEL, effort: str = EFFORT, client=None):
-        if client is None:
-            try:
-                import anthropic
-            except ImportError as exc:  # live mode only: the cache mode needs no SDK
-                raise RuntimeError("live page tables need the 'anthropic' package installed") from exc
-            client = anthropic.Anthropic(max_retries=4)
-        self.model, self.effort, self._client = model, effort, client
+    def __init__(
+        self,
+        model: str = MODEL,
+        effort: str = EFFORT,
+        client=None,
+        provider: str = DEFAULT_PROVIDER,
+        api_key: str | None = None,
+    ):
+        self.model, self.effort, self.provider = model, effort, provider
+        if provider == "openrouter":
+            self._api_key = api_key if api_key is not None else get_openrouter_api_key()
+            self._client = client
+        elif provider == "anthropic":
+            if client is None:
+                try:
+                    import anthropic
+                except ImportError as exc:  # live mode only: the cache mode needs no SDK
+                    raise RuntimeError("live page tables need the 'anthropic' package installed") from exc
+                client = anthropic.Anthropic(max_retries=4)
+            self._api_key = None
+            self._client = client
+        else:
+            raise ValueError(f"Unsupported vision provider: {provider!r}")
 
     def ask(self, png: bytes) -> dict | None:
         """The answer for one page image, or None when the model gives no usable one."""
+        if self.provider == "openrouter":
+            raw = ask_openrouter(
+                [png],
+                INSTRUCTIONS,
+                model=self.model,
+                schema=SCHEMA,
+                schema_name="page_tables",
+                max_tokens=MAX_TOKENS,
+                api_key=self._api_key,
+                http_client=self._client,
+            )
+            return parse_answer(raw) if raw is not None else None
+
         content = [{"type": "image", "source": {"type": "base64", "media_type": "image/png",
                                                  "data": base64.standard_b64encode(png).decode("ascii")}},
                    {"type": "text", "text": INSTRUCTIONS}]
@@ -103,9 +137,15 @@ def resolve(source_path: Path, cache: dict, client: PageTablesClient | None,
     return answers
 
 
-def make_page_tables(mode: str, cache: dict | None, client: PageTablesClient | None
-                     ) -> Callable[[Path], dict[str, dict]] | None:
+def make_page_tables(
+    mode: str,
+    cache: dict | None,
+    client: PageTablesClient | None,
+    model: str = MODEL,
+) -> Callable[[Path], dict[str, dict]] | None:
     """The page-tables callable ``convert_one_paper`` takes, or None when off."""
     if mode == "off" or cache is None:
         return None
-    return lambda source_path: resolve(source_path, cache, client if mode == "live" else None)
+    return lambda source_path: resolve(
+        source_path, cache, client if mode == "live" else None, model=model
+    )

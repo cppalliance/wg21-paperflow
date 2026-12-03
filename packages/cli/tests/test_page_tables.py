@@ -115,7 +115,7 @@ def test_run_convert_live_persists_new_answers_and_off_passes_none(store, tmp_pa
     store.write_intermediate(pid, "pagetables", old)
     pdf = _pdf(tmp_path, pages=1)
     client, msgs = _client()
-    monkeypatch.setattr("cli.jobs.PageTablesClient", lambda: client)
+    monkeypatch.setattr("cli.jobs.PageTablesClient", lambda **_kw: client)
     seen = {}
 
     def _stub(_paper, page_tables=None, **_kw):
