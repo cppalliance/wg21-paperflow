@@ -9,8 +9,20 @@
 
 from __future__ import annotations
 
+import pytest
+
 from cli.__main__ import _validate_targets
 
 
 def test_assay_accepts_paper_id():
     _validate_targets("assay", ["P4003R2"])
+
+
+def test_mailing_accepts_1992_and_later():
+    _validate_targets("mailing", ["1992"])
+    _validate_targets("mailing", ["1996", "2004", "2011", "2026"])
+
+
+def test_mailing_rejects_pre_1992():
+    with pytest.raises(SystemExit):
+        _validate_targets("mailing", ["1991"])

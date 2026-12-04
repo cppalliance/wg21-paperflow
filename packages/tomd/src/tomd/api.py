@@ -386,9 +386,39 @@ def _convert_with_tomd_full(
             skipped=False,
             skip_reason=None,
         )
+    if suffix in (".txt", ".asc"):
+        raw_bytes = path.read_bytes()
+        for encoding in ("utf-8", "cp1252"):
+            try:
+                text = raw_bytes.decode(encoding)
+                break
+            except UnicodeDecodeError:
+                continue
+        else:
+            text = raw_bytes.decode("latin-1")
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+        return _RawConversion(
+            md=text,
+            prompts=None,
+            images=[],
+            source_image_count=0,
+            images_truncated=False,
+            skipped=False,
+            skip_reason=None,
+        )
+    if suffix == ".ps":
+        return _RawConversion(
+            md="",
+            prompts=None,
+            images=[],
+            source_image_count=0,
+            images_truncated=False,
+            skipped=True,
+            skip_reason=SkipReason.UNSUPPORTED_FORMAT,
+        )
     raise UnsupportedSourceFormatError(
         f"Unsupported source format {suffix!r} for {path.name}; "
-        f"expected .pdf, .html, or .htm"
+        f"expected .pdf, .html, .htm, .txt, .asc, or .ps"
     )
 
 
@@ -490,7 +520,10 @@ def convert_paper_full(
     if isinstance(title, str) and title:
         md = apply_strip_leading_h1(md, title)
 
-    md = _strip_toc(md)
+    # Plaintext has no Markdown headings to bound a TOC, so stripping could
+    # swallow the body.
+    if source_path.suffix.lower() not in (".txt", ".asc"):
+        md = _strip_toc(md)
     # the rewrites above shift lines: point uncertainty markers at their text again
     md = renumber_uncertain_markers(md)
 

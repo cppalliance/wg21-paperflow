@@ -68,9 +68,10 @@ _SKIP_REASON_MAP: dict[SkipReason, str] = {
     SkipReason.SLIDE_DECK: "slide_deck",
     SkipReason.STANDARDS_DRAFT: "standards_draft",
     SkipReason.UNREADABLE: "unreadable",
+    SkipReason.UNSUPPORTED_FORMAT: "unsupported_format",
 }
 
-MAILING_EARLIEST_YEAR = 2011
+MAILING_EARLIEST_YEAR = 1992
 DEFAULT_DOWNLOAD_CONCURRENCY = 8
 
 
