@@ -15,7 +15,7 @@ override.
 Usage::
 
     mailing                          # show usage
-    mailing all                      # scrape all years >= 2011
+    mailing all                      # scrape all years >= 1992
     mailing 2026                     # scrape all mailings for 2026
     mailing 2025 2026                # scrape multiple years
 """
@@ -30,7 +30,7 @@ from paperstore import WORKSPACE_ENV_VAR, SqliteBackend
 
 from mailing.scrape import discover_years, fetch_all_mailings_for_year
 
-_EARLIEST_YEAR = 2011
+_EARLIEST_YEAR = 1992
 
 
 def _scrape_year(year: str, store: SqliteBackend) -> int:
@@ -56,7 +56,7 @@ def main() -> int:
         "targets",
         nargs="*",
         metavar="YEAR_OR_ALL",
-        help='Year(s) to scrape (e.g. 2026), or "all" for all years >= 2011.',
+        help='Year(s) to scrape (e.g. 2026), or "all" for all years >= 1992.',
     )
     parser.add_argument(
         "--workspace-dir",

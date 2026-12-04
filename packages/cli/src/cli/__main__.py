@@ -36,7 +36,7 @@ _VERB_NAMES = {
 }
 
 _VERB_HELP = {
-    "mailing":   "Scrape all WG21 mailing indexes (2011-current). Idempotent.",
+    "mailing":   "Scrape all WG21 mailing indexes (1992-current). Idempotent.",
     "download":  "Download source files for TARGET papers.",
     "convert":   "Convert source files to markdown for TARGET papers. Downloads first if needed.",
     "full":      "Run mailing, download, and convert for TARGET papers.",
@@ -82,7 +82,7 @@ _VERB_DESCRIPTION = {
 }
 
 _VERB_TARGETS_HELP = {
-    "mailing":   "Year (2026), `all`, or omit for all years >= 2011.",
+    "mailing":   "Year (2026), `all`, or omit for all years >= 1992.",
     "download":  "Year (2026), paper id(s) (P3642R4 ...), or year-month (2026-01).",
     "convert":   "Year (2026), paper id(s) (P3642R4 ...), or year-month (2026-01).",
     "full":      "Year (2026), paper id(s) (P3642R4 ...), or `all`.",
@@ -227,9 +227,9 @@ def _classify_target(t: str) -> str:
     if _PAPER_ID_RE.match(t):
         return "paper"
     if t.isdigit() and len(t) == 4:
-        if int(t) >= 2011:
+        if int(t) >= 1992:
             return "year"
-        raise InvalidTargetError(f"No WG21 mailings before 2011 (got {t}).")
+        raise InvalidTargetError(f"No WG21 mailings before 1992 (got {t}).")
     if MONTH_RE.match(t):
         return "month"
     raise InvalidTargetError(

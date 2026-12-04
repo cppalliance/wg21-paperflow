@@ -14,29 +14,135 @@ from __future__ import annotations
 import logging
 import re
 import urllib.parse
+from pathlib import Path
 
 import httpx
 from bs4 import BeautifulSoup
-from bs4.element import Tag
+from bs4.element import NavigableString, Tag
 
 from mailing import DEFAULT_USER_AGENT
+from mailing.historical_meetings import resolve_historical_meeting
 
 logger = logging.getLogger(__name__)
 
 BASE_URL = "https://www.open-std.org/jtc1/sc22/wg21/docs/papers"
 
-_MAILING_ANCHOR_RE = re.compile(r"^mailing\d{4}-\d{2}$")
+_MAILING_ANCHOR_RE = re.compile(r"^mailing(\d{4}-\d{2})$")
+_MAILING_ID_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+_DATED_ANCHOR_RE = re.compile(r"^(\d{4}-\d{2})(?:[- ](.+))?$")
+
 _PAPER_LINK_PATTERN = re.compile(
-    r"((?:p\d+r\d+|n\d+|sd-\d+))\.([a-z]+)", re.IGNORECASE
+    r"((?:p\d+r\d+|n\d+(?:r\d+)?|sd-?\d+))\.([a-z0-9]+)\Z", re.IGNORECASE
 )
+_PAPER_ID_TEXT_RE = re.compile(
+    r"\b(p\d+r\d+|n\d+(?:r\d+)?|sd-?\d+)\b", re.IGNORECASE
+)
+_WG21_PREFIX_ID_RE = re.compile(
+    r"WG21/(p\d+r\d+|n\d+(?:r\d+)?|sd-?\d+)", re.IGNORECASE
+)
+_SD_NO_HYPHEN_RE = re.compile(r"^sd(\d+)$", re.IGNORECASE)
+_SHORT_DATE_RE = re.compile(r"^(\d{2})-(\d{2})-(\d{2})$")
+_PAGE_YEAR_RE = re.compile(r"(?:^|/)((?:19|20)\d{2})(?:/|$)")
+_SECTION_TAG_NAMES = r"(?:a|h[1-6]|div|section|p|span|table)"
+_SECTION_ANCHOR_RE = re.compile(
+    rf"""<{_SECTION_TAG_NAMES}\s+(?:[^>]*\s)?(?:name|id)\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))[^>]*>""",
+    re.IGNORECASE,
+)
+_FIXED_WIDTH_REC_RE = re.compile(r"^\d{2}-\d{4}")
+
+_FORMAT_PRIORITY: dict[str, int] = {
+    "html": 0,
+    "htm": 1,
+    "pdf": 2,
+    "txt": 3,
+    "asc": 4,
+    "ps": 5,
+}
+
+_DEFAULT_8COL_HEADERS: dict[str, int] = {
+    "wg21": 0,
+    "title": 1,
+    "author": 2,
+    "document_date": 3,
+    "mailing_date": 4,
+    "previous_version": 5,
+    "subgroup": 6,
+    "disposition": 7,
+}
+
+_DEFAULT_9COL_HEADERS: dict[str, int] = {
+    "wg21": 0,
+    "j16": 1,
+    "title": 2,
+    "author": 3,
+    "document_date": 4,
+    "mailing_date": 5,
+    "previous_version": 6,
+    "subgroup": 7,
+    "disposition": 8,
+}
+
+_LEGACY_5COL_HEADERS: dict[str, int] = {
+    "wg21": 0,
+    "title": 1,
+    "author": 2,
+    "document_date": 3,
+    "subgroup": 4,
+}
+
+_ERA4_5COL_HEADERS: dict[str, int] = {
+    "j16": 0,
+    "wg21": 1,
+    "title": 2,
+    "author": 3,
+    "document_date": 4,
+}
+
+_ERA4_4COL_HEADERS: dict[str, int] = {
+    "wg21": 0,
+    "j16": 1,
+    "title": 2,
+    "author": 3,
+}
+
+
+def _canonicalize_paper_id(paper_id: str) -> str:
+    """Normalize a WG21 paper ID to lowercase canonical form (e.g. SD1 -> sd-1)."""
+    pid = paper_id.strip().lower()
+    return _SD_NO_HYPHEN_RE.sub(r"sd-\1", pid)
+
+
+def _collapse_ws(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _normalize_authors(raw: str) -> list[str]:
+    cleaned = _collapse_ws(raw)
+    if not cleaned:
+        return []
+    return [
+        a.strip() for a in re.split(r",|\band\b", cleaned) if a.strip()
+    ]
+
+
+def _normalize_date(raw: str) -> str | None:
+    date_str = raw.strip()
+    if not date_str:
+        return None
+    m = _SHORT_DATE_RE.match(date_str)
+    if m:
+        yy = int(m.group(1))
+        century = 1900 if yy >= 90 else 2000
+        return f"{century + yy:04d}-{m.group(2)}-{m.group(3)}"
+    return date_str
 
 
 def _infer_intent(title: str) -> str | None:
     """Derive intent from the paper title prefix, if present.
 
     The WG21 document editor enforces two title conventions:
-    - ``"Info: ..."`` — informational paper → ``"info"``
-    - ``"Ask: ..."`` — paper requesting a poll/vote → ``"ask"``
+    - ``"Info: ..."`` - informational paper -> ``"info"``
+    - ``"Ask: ..."`` - paper requesting a poll/vote -> ``"ask"``
 
     Returns ``None`` when neither prefix is present; callers omit the
     ``intent`` key from the row in that case.
@@ -49,95 +155,90 @@ def _infer_intent(title: str) -> str | None:
     return None
 
 
-def _extract_paper_metadata_from_row(
-    cells: list[Tag],
+def _select_best_link(
+    links: list[Tag],
     page_url: str,
-) -> dict | None:
-    """Extract paper metadata from a WG21 mailing table row.
+    *,
+    fallback_paper_id: str | None = None,
+) -> tuple[str | None, str, str, str | None, list[dict]]:
+    """Select the highest-priority same-origin paper link from ``links``.
 
-    Handles both 8-column (current year) and 5-column (older) layouts.
-
-    The returned dict carries (a) parsed convenience fields including
-    ``previous_version``, ``previous_version_url``, and ``disposition``
-    (8-column layout only), and (b) ``raw_columns`` / ``raw_links``:
-    every cell text and first-cell anchor verbatim.
+    Format priority: ``.html`` > ``.htm`` > ``.pdf`` > ``.txt`` > ``.asc`` > ``.ps``.
+    When ``fallback_paper_id`` is provided, links matching that canonical paper
+    ID always take precedence over links to other paper IDs.
+    Returns ``(url, filename, file_ext, paper_id, raw_links)``.
     """
-    if not cells:
-        return None
-
-    first_cell = cells[0]
-    base = urllib.parse.urlparse(BASE_URL)
-
-    raw_columns = [cell.text.strip() for cell in cells]
-
-    title = cells[1].text.strip() if len(cells) > 1 else ""
-
-    authors: list[str] = []
-    if len(cells) > 2:
-        authors_raw = cells[2].text.strip()
-        if authors_raw:
-            authors = [
-                a.strip() for a in re.split(r",| and ", authors_raw) if a.strip()
-            ]
-
-    document_date = None
-    if len(cells) > 3:
-        date_str = cells[3].text.strip()
-        if date_str:
-            document_date = date_str
-
-    subgroup = ""
-    if len(cells) >= 8:
-        subgroup = cells[6].text.strip()
-    elif len(cells) > 4:
-        subgroup = cells[4].text.strip()
-
-    previous_version = ""
-    previous_version_url = ""
-    disposition = ""
-    if len(cells) >= 8:
-        prev_cell = cells[5]
-        prev_link = prev_cell.find("a", href=True)
-        if prev_link:
-            prev_text = prev_link.text.strip()
-            if prev_text:
-                previous_version = prev_text.lower()
-                previous_version_url = urllib.parse.urljoin(
-                    page_url, prev_link.get("href", "")
-                )
-        disposition = cells[7].text.strip()
-
+    base_netloc = urllib.parse.urlparse(BASE_URL).netloc
+    canonical_fallback = (
+        _canonicalize_paper_id(fallback_paper_id) if fallback_paper_id else None
+    )
     raw_links: list[dict] = []
-    matched_url: str | None = None
-    matched_re: re.Match[str] | None = None
+    best_key: tuple[int, int] | None = None
+    best: tuple[str, str, str, str] | None = None
 
-    for link in first_cell.find_all("a", href=True):
-        href = link.get("href", "")
+    for link in links:
+        href = (link.get("href") or "").strip()
+        if not href:
+            continue
         absolute = urllib.parse.urljoin(page_url, href)
-        raw_links.append({"href": absolute, "text": link.text.strip()})
+        raw_links.append({"href": absolute, "text": _collapse_ws(link.text)})
 
-        if matched_re is None:
-            m = _PAPER_LINK_PATTERN.search(href)
-            if m:
-                parsed = urllib.parse.urlparse(absolute)
-                if parsed.scheme in ("https", "http") and parsed.netloc == base.netloc:
-                    matched_url = absolute
-                    matched_re = m
-                else:
-                    logger.warning("Skipping off-origin paper URL %s", absolute)
+        parsed = urllib.parse.urlparse(absolute)
+        if parsed.scheme not in ("https", "http") or parsed.netloc != base_netloc:
+            logger.warning("Skipping off-origin paper URL %s", absolute)
+            continue
 
-    if matched_re is None or matched_url is None:
-        return None
+        path_name = Path(parsed.path).name
+        m = _PAPER_LINK_PATTERN.search(path_name)
+        if m:
+            pid = _canonicalize_paper_id(m.group(1))
+            ext = m.group(2).lower()
+            filename = m.group(0).lower()
+            id_rank = (
+                0 if (canonical_fallback is not None and pid == canonical_fallback) else 2
+            )
+        elif canonical_fallback:
+            ext = Path(path_name).suffix.lstrip(".").lower()
+            if not ext:
+                continue
+            pid = canonical_fallback
+            filename = path_name.lower()
+            id_rank = 1
+        else:
+            continue
 
-    paper_id = matched_re.group(1).lower()
-    file_ext = matched_re.group(2).lower()
-    filename = matched_re.group(0).lower()
+        priority = _FORMAT_PRIORITY.get(ext, 99)
+        key = (id_rank, priority)
+        if best_key is None or key < best_key:
+            best_key = key
+            best = (absolute, filename, ext, pid)
 
+    if best is None:
+        return None, "", "", None, raw_links
+    return best[0], best[1], best[2], best[3], raw_links
+
+
+def _build_paper_row(
+    *,
+    paper_id: str,
+    url: str,
+    filename: str,
+    file_ext: str,
+    title: str,
+    authors: list[str],
+    document_date: str | None = None,
+    subgroup: str = "",
+    previous_version: str = "",
+    previous_version_url: str = "",
+    disposition: str = "",
+    raw_columns: list[str] | None = None,
+    raw_links: list[dict] | None = None,
+) -> dict:
     row: dict = {
-        "url": matched_url,
+        "url": url,
         "filename": filename,
         "type": file_ext,
-        "paper_id": paper_id,
+        "paper_id": _canonicalize_paper_id(paper_id),
         "title": title,
         "authors": authors,
         "document_date": document_date,
@@ -145,8 +246,8 @@ def _extract_paper_metadata_from_row(
         "previous_version": previous_version,
         "previous_version_url": previous_version_url,
         "disposition": disposition,
-        "raw_columns": raw_columns,
-        "raw_links": raw_links,
+        "raw_columns": raw_columns if raw_columns is not None else [],
+        "raw_links": raw_links if raw_links is not None else [],
     }
     intent = _infer_intent(title)
     if intent is not None:
@@ -154,52 +255,640 @@ def _extract_paper_metadata_from_row(
     return row
 
 
-def _find_table_in_section(anchor) -> Tag | None:
-    """Find the first <table> belonging to a mailing section.
+# ---------------------------------------------------------------------------
+# Header-driven table parsing (2001-2026)
+# ---------------------------------------------------------------------------
 
-    Stops at the next mailing anchor to avoid cross-mailing attribution.
-    """
-    if not anchor:
-        return None
-    anchor_id = anchor.get("id") or anchor.get("name") or ""
-    if not _MAILING_ANCHOR_RE.match(anchor_id):
-        return None
-    for elem in anchor.next_elements:
-        if not hasattr(elem, "name"):
-            continue
-        if elem is anchor:
-            continue
-        if elem.name == "table":
-            return elem
-        if not hasattr(elem, "get"):
-            continue
-        next_id = elem.get("id") or elem.get("name") or ""
-        if next_id and _MAILING_ANCHOR_RE.match(next_id) and next_id != anchor_id:
-            return None
+
+def _header_cell_text(th: Tag) -> str:
+    """Return text belonging directly to a <th>, ignoring nested <tr>/<th>/<td>."""
+    parts: list[str] = []
+    for child in th.children:
+        if isinstance(child, NavigableString):
+            parts.append(str(child))
+        elif isinstance(child, Tag) and child.name not in ("tr", "th", "td", "table"):
+            parts.append(child.get_text())
+    return _collapse_ws("".join(parts))
+
+
+def _normalize_header_name(text: str) -> str | None:
+    h = text.strip().lower()
+    if h in ("wg21 number", "doc. no.", "doc no", "doc. no"):
+        return "wg21"
+    if h in ("j16 number", "pl22.16 number", "x3j16 number"):
+        return "j16"
+    if h == "title":
+        return "title"
+    if h in ("author", "authors"):
+        return "author"
+    if h in ("document date", "date"):
+        return "document_date"
+    if h == "mailing date":
+        return "mailing_date"
+    if h == "previous version" or ("previous" in h and "version" in h):
+        return "previous_version"
+    if h == "subgroup":
+        return "subgroup"
+    if h == "disposition":
+        return "disposition"
     return None
 
 
-def _dedupe_by_filename(papers: list[dict]) -> list[dict]:
-    seen: set[str] = set()
+def _has_multi_colspan(cell: Tag) -> bool:
+    """Return True only when ``cell`` has a ``colspan`` integer > 1."""
+    raw = cell.get("colspan")
+    if raw is None:
+        return False
+    if isinstance(raw, list):
+        raw = raw[0] if raw else ""
+    try:
+        return int(str(raw).strip()) > 1
+    except ValueError:
+        return False
+
+
+def _parse_table_header_map(table: Tag) -> tuple[dict[str, int], int] | None:
+    """Inspect <th> cells in ``table`` to build a canonical column-index map and arity."""
+    for row in table.find_all("tr"):
+        if row.find_parent("table") is not table:
+            continue
+        ths = row.find_all("th", recursive=False)
+        if not ths or any(_has_multi_colspan(th) for th in ths):
+            continue
+        col_map: dict[str, int] = {}
+        for idx, th in enumerate(ths):
+            key = _normalize_header_name(_header_cell_text(th))
+            if key and key not in col_map:
+                col_map[key] = idx
+        if "wg21" in col_map and "title" in col_map:
+            return col_map, len(ths)
+    return None
+
+
+def _extract_colspan_label(table: Tag, mailing_id: str) -> str:
+    """Extract a mailing phase label from a ``<th colspan="...">`` banner row."""
+    for row in table.find_all("tr")[:4]:
+        if row.find_parent("table") is not table:
+            continue
+        ths = row.find_all("th", recursive=False)
+        for th in ths:
+            if not _has_multi_colspan(th):
+                continue
+            text = _header_cell_text(th)
+            label = _extract_label_from_text(text, mailing_id)
+            if label:
+                return label
+    return ""
+
+
+def _infer_headerless_col_map(cells: list[Tag]) -> dict[str, int]:
+    """Infer column layout for a headerless table row."""
+    ncols = len(cells)
+    if ncols >= 9:
+        return _DEFAULT_9COL_HEADERS
+    if ncols >= 8:
+        return _DEFAULT_8COL_HEADERS
+    if ncols == 5:
+        c0_has_link = cells[0].find("a", href=True) is not None
+        c1_has_link = cells[1].find("a", href=True) is not None
+        if not c0_has_link and c1_has_link:
+            return _ERA4_5COL_HEADERS
+        return _LEGACY_5COL_HEADERS
+    if ncols == 4:
+        c0_has_link = cells[0].find("a", href=True) is not None
+        c1_has_link = cells[1].find("a", href=True) is not None
+        if not c0_has_link and c1_has_link:
+            return {"j16": 0, "wg21": 1, "title": 2, "author": 3}
+        return _ERA4_4COL_HEADERS
+    return _DEFAULT_8COL_HEADERS
+
+
+def _extract_paper_metadata_from_row(
+    cells: list[Tag],
+    page_url: str,
+    col_map: dict[str, int] | None = None,
+) -> dict | None:
+    """Extract paper metadata from a WG21 mailing table row."""
+    if not cells:
+        return None
+
+    resolved_map = col_map if col_map is not None else _infer_headerless_col_map(cells)
+    raw_columns = [_collapse_ws(cell.text) for cell in cells]
+
+    def _cell(key: str) -> Tag | None:
+        idx = resolved_map.get(key)
+        if idx is None or idx >= len(cells):
+            return None
+        return cells[idx]
+
+    def _cell_text(key: str) -> str:
+        c = _cell(key)
+        return _collapse_ws(c.text) if c is not None else ""
+
+    wg21_cell = _cell("wg21")
+    if wg21_cell is None:
+        return None
+
+    wg21_text = _collapse_ws(wg21_cell.text)
+    fallback_m = _PAPER_ID_TEXT_RE.search(wg21_text)
+    fallback_pid = fallback_m.group(1) if fallback_m else None
+
+    matched_url, filename, file_ext, paper_id, raw_links = _select_best_link(
+        wg21_cell.find_all("a", href=True),
+        page_url,
+        fallback_paper_id=fallback_pid,
+    )
+
+    if paper_id is None:
+        if fallback_pid is None:
+            return None
+        paper_id = _canonicalize_paper_id(fallback_pid)
+        matched_url = ""
+        filename = ""
+        file_ext = ""
+
+    title = _cell_text("title")
+    authors = _normalize_authors(_cell_text("author"))
+    document_date = _normalize_date(_cell_text("document_date"))
+    subgroup = _cell_text("subgroup")
+    disposition = _cell_text("disposition")
+
+    previous_version = ""
+    previous_version_url = ""
+    prev_cell = _cell("previous_version")
+    if prev_cell is not None:
+        prev_link = prev_cell.find("a", href=True)
+        if prev_link:
+            prev_text = _collapse_ws(prev_link.text)
+            if prev_text:
+                previous_version = prev_text.lower()
+                previous_version_url = urllib.parse.urljoin(
+                    page_url, prev_link.get("href", "")
+                )
+
+    return _build_paper_row(
+        paper_id=paper_id,
+        url=matched_url or "",
+        filename=filename,
+        file_ext=file_ext,
+        title=title,
+        authors=authors,
+        document_date=document_date,
+        subgroup=subgroup,
+        previous_version=previous_version,
+        previous_version_url=previous_version_url,
+        disposition=disposition,
+        raw_columns=raw_columns,
+        raw_links=raw_links,
+    )
+
+
+def _paper_rank(paper: dict) -> tuple[int, int]:
+    """Return comparison rank for deduplicating rows with the same paper_id."""
+    has_url = bool(paper.get("url"))
+    ext = (paper.get("type") or "").lower()
+    return (0 if has_url else 1, _FORMAT_PRIORITY.get(ext, 99))
+
+
+def _dedupe_papers(papers: list[dict]) -> list[dict]:
+    index_by_id: dict[str, int] = {}
     unique: list[dict] = []
     for p in papers:
-        if p["filename"] not in seen:
-            seen.add(p["filename"])
+        pid = p["paper_id"]
+        if pid not in index_by_id:
+            index_by_id[pid] = len(unique)
             unique.append(p)
+        else:
+            existing_idx = index_by_id[pid]
+            if _paper_rank(p) < _paper_rank(unique[existing_idx]):
+                unique[existing_idx] = p
     return unique
 
 
-def _parse_table_rows(table: Tag, page_url: str) -> list[dict]:
-    """Extract paper dicts from a single mailing table."""
+def _parse_table_rows(
+    table: Tag,
+    page_url: str,
+    col_map: dict[str, int] | None = None,
+    *,
+    col_map_arity: int | None = None,
+) -> tuple[list[dict], tuple[dict[str, int], int] | None]:
+    """Extract paper dicts from a single mailing table.
+
+    Returns ``(papers, detected_header)`` where ``detected_header`` is
+    ``(col_map, arity)`` when the table has its own header row, else the
+    inherited ``(col_map, arity)`` if provided.
+    """
+    detected = _parse_table_header_map(table)
+    detected_map = detected[0] if detected is not None else None
+    inherited_arity = (
+        col_map_arity
+        if col_map_arity is not None
+        else (max(col_map.values()) + 1 if col_map else None)
+    )
+
     paper_rows: list[dict] = []
     for row in table.find_all("tr"):
-        cells = row.find_all(["td", "th"])
-        if not cells or any(cell.get("colspan") for cell in cells):
+        if row.find_parent("table") is not table:
             continue
-        paper = _extract_paper_metadata_from_row(cells, page_url)
+        cells = row.find_all(["td", "th"], recursive=False)
+        if not cells or any(_has_multi_colspan(cell) for cell in cells):
+            continue
+        if all(cell.name == "th" for cell in cells):
+            continue
+        if any(cell.find("table") is not None for cell in cells):
+            continue
+        if detected_map is not None:
+            row_map = detected_map
+        elif col_map is not None and len(cells) == inherited_arity:
+            row_map = col_map
+        else:
+            row_map = _infer_headerless_col_map(cells)
+        paper = _extract_paper_metadata_from_row(cells, page_url, col_map=row_map)
         if paper:
             paper_rows.append(paper)
-    return _dedupe_by_filename(paper_rows)
+    resolved_header = (
+        detected
+        if detected is not None
+        else ((col_map, inherited_arity) if col_map is not None and inherited_arity is not None else None)
+    )
+    return _dedupe_papers(paper_rows), resolved_header
+
+
+# ---------------------------------------------------------------------------
+# Era 2-3: <ul><li> parser (1992-1999)
+# ---------------------------------------------------------------------------
+
+
+def _parse_ul_li_section(section_html: str, page_url: str) -> list[dict]:
+    """Parse ``<li>WG21/N#### [PS] [PDF]<br><b>Title</b><br><i>Author</i>`` items."""
+    parts = re.split(r"(?i)<li\b[^>]*>", section_html)[1:]
+    papers: list[dict] = []
+    for part in parts:
+        # Trim trailing closing container tags so we don't absorb later content.
+        end_m = re.search(r"(?i)</(?:ul|ol|body|html)\b", part)
+        if end_m:
+            part = part[: end_m.start()]
+        frag = BeautifulSoup(part, "html.parser")
+
+        b_tag = frag.find("b")
+        title = _collapse_ws(b_tag.text) if b_tag else ""
+        i_tag = frag.find("i")
+        authors = _normalize_authors(i_tag.text) if i_tag else []
+
+        full_text = frag.get_text(" ", strip=True)
+        id_m = _WG21_PREFIX_ID_RE.search(full_text) or _PAPER_ID_TEXT_RE.search(full_text)
+        fallback_pid = id_m.group(1) if id_m else None
+
+        matched_url, filename, file_ext, paper_id, raw_links = _select_best_link(
+            frag.find_all("a", href=True),
+            page_url,
+            fallback_paper_id=fallback_pid,
+        )
+
+        if paper_id is None:
+            if fallback_pid is None:
+                continue
+            paper_id = _canonicalize_paper_id(fallback_pid)
+            matched_url = ""
+            filename = ""
+            file_ext = ""
+
+        papers.append(
+            _build_paper_row(
+                paper_id=paper_id,
+                url=matched_url or "",
+                filename=filename,
+                file_ext=file_ext,
+                title=title,
+                authors=authors,
+                raw_columns=[full_text],
+                raw_links=raw_links,
+            )
+        )
+    return _dedupe_papers(papers)
+
+
+# ---------------------------------------------------------------------------
+# Era 3: 1995 key-value <pre> parser (Post-Monterey, Pre-Tokyo, Post-Tokyo)
+# ---------------------------------------------------------------------------
+
+
+def _parse_kv_pre_section(section_html: str, page_url: str) -> list[dict]:
+    """Parse 1995 key-value ``<pre>`` blocks (``X3J16 Number :...``)."""
+    blocks = re.split(r"(?i)(?=X3J16\s+Number\s*:)", section_html)
+    papers: list[dict] = []
+    for block in blocks:
+        if "WG21 Number" not in block:
+            continue
+        wg21_line = ""
+        title = ""
+        authors: list[str] = []
+        for raw_line in block.splitlines():
+            m = re.match(r"^\s*([A-Za-z0-9 ]+?)\s*:(.*)$", raw_line)
+            if not m:
+                continue
+            key = m.group(1).strip().lower()
+            val_html = m.group(2).strip()
+            if key == "wg21 number":
+                wg21_line = val_html
+            elif key == "title":
+                title = _collapse_ws(BeautifulSoup(val_html, "html.parser").get_text())
+            elif key == "author":
+                authors = _normalize_authors(
+                    BeautifulSoup(val_html, "html.parser").get_text()
+                )
+        if not wg21_line:
+            continue
+        line_soup = BeautifulSoup(wg21_line, "html.parser")
+        id_m = _PAPER_ID_TEXT_RE.search(line_soup.get_text())
+        fallback_pid = id_m.group(1) if id_m else None
+        matched_url, filename, file_ext, paper_id, raw_links = _select_best_link(
+            line_soup.find_all("a", href=True),
+            page_url,
+            fallback_paper_id=fallback_pid,
+        )
+        if paper_id is None:
+            if fallback_pid is None:
+                continue
+            paper_id = _canonicalize_paper_id(fallback_pid)
+            matched_url = ""
+            filename = ""
+            file_ext = ""
+
+        papers.append(
+            _build_paper_row(
+                paper_id=paper_id,
+                url=matched_url or "",
+                filename=filename,
+                file_ext=file_ext,
+                title=title,
+                authors=authors,
+                raw_columns=[_collapse_ws(line_soup.get_text()), title],
+                raw_links=raw_links,
+            )
+        )
+    return _dedupe_papers(papers)
+
+
+# ---------------------------------------------------------------------------
+# Era 4: 2000-2001 fixed-width <pre> parser
+# ---------------------------------------------------------------------------
+
+
+def _parse_fixed_width_pre_section(section_html: str, page_url: str) -> list[dict]:
+    """Parse 2000-2001 fixed-width ``<pre>`` blocks with wrapped titles/authors.
+
+    Columns in plain text:
+    - ``0..10``:  J16 number (``00-0045   ``)
+    - ``10..18``: WG21 number (``N1268   ``, ``SD-1    ``)
+    - ``18..60``: Title (may wrap onto indented continuation lines)
+    - ``60..``:   Author (may wrap onto indented continuation lines)
+    """
+    records: list[dict] = []
+    current: dict | None = None
+
+    for raw_line in section_html.splitlines():
+        line_soup = BeautifulSoup(raw_line, "html.parser")
+        text = line_soup.get_text()
+        if _FIXED_WIDTH_REC_RE.match(text):
+            if current is not None:
+                records.append(current)
+            wg21_text = text[10:18].strip()
+            title_part = text[18:60].strip()
+            author_part = text[60:].strip()
+            current = {
+                "wg21_text": wg21_text,
+                "title_parts": [title_part] if title_part else [],
+                "author_parts": [author_part] if author_part else [],
+                "links": line_soup.find_all("a", href=True),
+                "raw_lines": [text.rstrip()],
+            }
+        elif current is not None and text.startswith(" " * 15) and text.strip():
+            title_part = text[18:60].strip()
+            author_part = text[60:].strip()
+            if title_part:
+                current["title_parts"].append(title_part)
+            if author_part:
+                current["author_parts"].append(author_part)
+            current["raw_lines"].append(text.rstrip())
+
+    if current is not None:
+        records.append(current)
+
+    papers: list[dict] = []
+    for rec in records:
+        id_m = _PAPER_ID_TEXT_RE.search(rec["wg21_text"])
+        fallback_pid = id_m.group(1) if id_m else None
+        matched_url, filename, file_ext, paper_id, raw_links = _select_best_link(
+            rec["links"],
+            page_url,
+            fallback_paper_id=fallback_pid,
+        )
+        if paper_id is None:
+            if fallback_pid is None:
+                continue
+            paper_id = _canonicalize_paper_id(fallback_pid)
+            matched_url = ""
+            filename = ""
+            file_ext = ""
+
+        title = _collapse_ws(" ".join(rec["title_parts"]))
+        authors = _normalize_authors(" ".join(rec["author_parts"]))
+        papers.append(
+            _build_paper_row(
+                paper_id=paper_id,
+                url=matched_url or "",
+                filename=filename,
+                file_ext=file_ext,
+                title=title,
+                authors=authors,
+                raw_columns=rec["raw_lines"],
+                raw_links=raw_links,
+            )
+        )
+    return _dedupe_papers(papers)
+
+
+# ---------------------------------------------------------------------------
+# Mailing label & section dispatch
+# ---------------------------------------------------------------------------
+
+
+def _extract_label_from_text(text: str, mailing_id: str) -> str:
+    """Extract a human-readable phase label suffix from an anchor or banner text.
+
+    Handles:
+    - ``"mailing2026-04 post-Croydon"`` -> ``"post-Croydon"``
+    - ``"mailing2006-02-pre-Berlin"`` -> ``"pre-Berlin"``
+    - ``"2005-03-pre-Lillehammer"`` -> ``"pre-Lillehammer"``
+    - ``"2013-03-pre-Bristol"`` -> ``"pre-Bristol"``
+    - ``"2015-04 pre-Lenexa"`` -> ``"pre-Lenexa"``
+    - ``"mailing2026-01"`` -> ``""``
+    - ``"2004-07 mailing"`` -> ``""``
+    """
+    s = _collapse_ws(text)
+    if not s:
+        return ""
+    if s.lower().startswith("mailing"):
+        s = s[len("mailing") :].strip()
+    if not s.startswith(mailing_id):
+        return ""
+    rest = s[len(mailing_id) :].lstrip(" -\t").strip()
+    if rest.lower() == "mailing":
+        return ""
+    if rest.lower().endswith(" mailing"):
+        rest = rest[: -len(" mailing")].strip()
+    return rest
+
+
+def _extract_mailing_label(
+    anchor_text: str,
+    mailing_id: str,
+    *,
+    tables: list[Tag] | None = None,
+    default_label: str = "",
+) -> str:
+    label = _extract_label_from_text(anchor_text, mailing_id)
+    if label:
+        return label
+    if tables:
+        for table in tables:
+            colspan_label = _extract_colspan_label(table, mailing_id)
+            if colspan_label:
+                return colspan_label
+    return default_label
+
+
+def _detect_page_year(html: str, page_url: str) -> int | None:
+    m = _PAGE_YEAR_RE.search(page_url)
+    if m:
+        return int(m.group(1))
+    m = re.search(r"<(?:title|h1)[^>]*>[^<]*\b((?:19|20)\d{2})\b", html, re.IGNORECASE)
+    if m:
+        return int(m.group(1))
+    return None
+
+
+def _resolve_section_anchor(
+    anchor_id: str, page_year: int | None
+) -> tuple[str, str] | None:
+    """Resolve an anchor name/id to ``(mailing_id, default_label)``."""
+    m = _MAILING_ANCHOR_RE.match(anchor_id)
+    if m:
+        mailing_id = m.group(1)
+        if _MAILING_ID_RE.match(mailing_id):
+            return mailing_id, ""
+    if page_year is not None:
+        resolved = resolve_historical_meeting(page_year, anchor_id)
+        if resolved is not None:
+            return resolved
+    m = _DATED_ANCHOR_RE.match(anchor_id)
+    if m and _MAILING_ID_RE.match(m.group(1)):
+        return m.group(1), (m.group(2) or "").strip()
+    return None
+
+
+def _extract_anchor_text(slice_html: str) -> str:
+    """Extract the text inside the opening ``<tag ...>...</tag>`` of a section slice."""
+    m = re.match(rf"(?is)<({_SECTION_TAG_NAMES})\b[^>]*>(.*?)</\1\s*>", slice_html)
+    if not m:
+        return ""
+    tag_name = m.group(1).lower()
+    inner = m.group(2)
+    # Guard against table containers or unclosed <a> tags in 1995-1999 where
+    # the first closing tag belongs to a paper link or encloses listings.
+    if (
+        tag_name == "table"
+        or len(inner) > 200
+        or "<li" in inner.lower()
+        or "<table" in inner.lower()
+    ):
+        return ""
+    return _collapse_ws(BeautifulSoup(inner, "html.parser").get_text())
+
+
+def parse_all_mailings(
+    html: str,
+    page_url: str,
+) -> dict[str, list[dict]]:
+    """Parse ALL mailings from a year index HTML page (1992-2026).
+
+    Returns ``{"YYYY-MM": [...], ...}`` where every key strictly matches
+    ``YYYY-MM``.
+    """
+    page_year = _detect_page_year(html, page_url)
+
+    # Locate all recognized mailing anchors in document order.
+    section_matches: list[tuple[int, str, str, str]] = []
+    for m in _SECTION_ANCHOR_RE.finditer(html):
+        anchor_id = (m.group(1) or m.group(2) or m.group(3) or "").strip()
+        if not anchor_id:
+            continue
+        resolved = _resolve_section_anchor(anchor_id, page_year)
+        if resolved is None:
+            continue
+        mailing_id, default_label = resolved
+        section_matches.append((m.start(), anchor_id, mailing_id, default_label))
+
+    # Era 2 (1992-1994): flat <ul><li> page with no mailing anchors.
+    if not section_matches:
+        if page_year is not None and re.search(r"(?i)<li\b", html):
+            papers = _parse_ul_li_section(html, page_url)
+            if papers:
+                mailing_id = f"{page_year}-01"
+                mailing_label = f"{page_year} papers"
+                for paper in papers:
+                    paper["mailing_date"] = mailing_id
+                    paper["mailing_label"] = mailing_label
+                return {mailing_id: papers}
+        return {}
+
+    result: dict[str, list[dict]] = {}
+    inherited_headers: tuple[dict[str, int], int] | None = None
+
+    for idx, (start, _anchor_id, mailing_id, default_label) in enumerate(section_matches):
+        end = section_matches[idx + 1][0] if idx + 1 < len(section_matches) else len(html)
+        slice_html = html[start:end]
+        anchor_text = _extract_anchor_text(slice_html)
+
+        papers: list[dict] = []
+        mailing_label = default_label
+
+        if re.search(r"(?i)<table\b", slice_html):
+            soup = BeautifulSoup(slice_html, "html.parser")
+            tables = soup.find_all("table")
+            all_table_papers: list[dict] = []
+            for table in tables:
+                table_papers, resolved_headers = _parse_table_rows(
+                    table,
+                    page_url,
+                    col_map=inherited_headers[0] if inherited_headers is not None else None,
+                    col_map_arity=inherited_headers[1] if inherited_headers is not None else None,
+                )
+                if resolved_headers is not None:
+                    inherited_headers = resolved_headers
+                all_table_papers.extend(table_papers)
+            papers = _dedupe_papers(all_table_papers)
+            mailing_label = _extract_mailing_label(
+                anchor_text,
+                mailing_id,
+                tables=tables,
+                default_label=default_label,
+            )
+        elif re.search(r"(?i)<li\b", slice_html):
+            papers = _parse_ul_li_section(slice_html, page_url)
+        elif "X3J16 Number" in slice_html and "WG21 Number" in slice_html:
+            papers = _parse_kv_pre_section(slice_html, page_url)
+        else:
+            papers = _parse_fixed_width_pre_section(slice_html, page_url)
+
+        if papers and mailing_id not in result:
+            for paper in papers:
+                paper["mailing_date"] = mailing_id
+                paper["mailing_label"] = mailing_label
+            result[mailing_id] = papers
+
+    return result
 
 
 def parse_papers_for_mailing(
@@ -215,89 +904,12 @@ def parse_papers_for_mailing(
     raw_links, and optionally intent (``"info"`` or ``"ask"`` when
     the title carries the prefix).
     """
-    soup = BeautifulSoup(html, "html.parser")
-    anchor_id = f"mailing{mailing_date}"
-    anchor = soup.find(id=anchor_id) or soup.find(attrs={"name": anchor_id})
-    if not anchor:
-        logger.warning("Anchor %s not found on %s", anchor_id, page_url)
+    all_mailings = parse_all_mailings(html, page_url)
+    papers = all_mailings.get(mailing_date)
+    if papers is None:
+        logger.warning("Mailing %s not found on %s", mailing_date, page_url)
         return []
-
-    table = _find_table_in_section(anchor)
-    if not table:
-        logger.warning("No table found after anchor %s", anchor_id)
-        return []
-
-    papers = _parse_table_rows(table, page_url)
-    mailing_label = _extract_mailing_label(anchor, mailing_date)
-    for paper in papers:
-        paper["mailing_date"] = mailing_date
-        paper["mailing_label"] = mailing_label
     return papers
-
-
-def _extract_mailing_label(anchor, anchor_id_value: str) -> str:
-    """Extract the human-readable label suffix from a mailing anchor.
-
-    The anchor text is e.g. ``"mailing2026-04 post-Croydon"``; this
-    returns ``"post-Croydon"``. Returns ``""`` when the anchor text
-    carries no suffix beyond the bare mailing identifier.
-    """
-    text = anchor.text.strip() if hasattr(anchor, "text") else ""
-    prefix = f"mailing{anchor_id_value}"
-    if text.startswith(prefix):
-        label = text[len(prefix):].strip()
-        # Strip trailing filler words like "mailing"
-        if label.lower().endswith(" mailing"):
-            label = label[: -len(" mailing")].strip()
-        return label
-    return ""
-
-
-def parse_all_mailings(
-    html: str,
-    page_url: str,
-) -> dict[str, list[dict]]:
-    """Parse ALL mailings from a year index HTML page.
-
-    Finds every mailing anchor on the page and parses its table.
-    Returns ``{"2026-01": [...], "2026-02": [...], ...}``.
-    """
-    soup = BeautifulSoup(html, "html.parser")
-    result: dict[str, list[dict]] = {}
-
-    for anchor in soup.find_all(id=_MAILING_ANCHOR_RE):
-        anchor_id = anchor.get("id") or ""
-        mailing_id = anchor_id.replace("mailing", "")
-        table = _find_table_in_section(anchor)
-        if not table:
-            logger.warning("No table found after anchor %s", anchor_id)
-            continue
-        papers = _parse_table_rows(table, page_url)
-        if papers:
-            mailing_label = _extract_mailing_label(anchor, mailing_id)
-            for paper in papers:
-                paper["mailing_date"] = mailing_id
-                paper["mailing_label"] = mailing_label
-            result[mailing_id] = papers
-
-    for anchor in soup.find_all(attrs={"name": _MAILING_ANCHOR_RE}):
-        name = anchor.get("name") or ""
-        mailing_id = name.replace("mailing", "")
-        if mailing_id in result:
-            continue
-        table = _find_table_in_section(anchor)
-        if not table:
-            logger.warning("No table found after anchor %s", name)
-            continue
-        papers = _parse_table_rows(table, page_url)
-        if papers:
-            mailing_label = _extract_mailing_label(anchor, mailing_id)
-            for paper in papers:
-                paper["mailing_date"] = mailing_id
-                paper["mailing_label"] = mailing_label
-            result[mailing_id] = papers
-
-    return result
 
 
 _YEAR_LINK_RE = re.compile(r"(?:^|/)(\d{4})/?$")

@@ -72,3 +72,14 @@ def test_download_paper_returns_none_for_empty_url():
 def test_download_paper_rejects_unknown_suffix():
     with pytest.raises(InvalidSourceUrlError, match="must end with"):
         asyncio.run(md.download_paper("p1", source_url="https://x/paper.docx"))
+
+
+@pytest.mark.parametrize("ext", [".txt", ".asc", ".ps"])
+def test_download_paper_accepts_historical_suffixes(ext: str):
+    payload = b"historical content"
+    with patch("mailing.download.httpx.AsyncClient", return_value=_make_mock_client(payload)):
+        result = asyncio.run(md.download_paper(
+            "n0220r2",
+            source_url=f"https://www.open-std.org/.../N0220R2{ext}",
+        ))
+    assert result == (payload, ext)

@@ -90,19 +90,30 @@ def _make_unreadable_pdf(tmp_path: Path) -> Path:
     return path
 
 
-_SKIP_FIXTURES = {
+def _make_unsupported_format_ps(tmp_path: Path) -> Path:
+    path = tmp_path / "paper.ps"
+    path.write_bytes(b"%!PS-Adobe-3.0\n%%EOF\n")
+    return path
+
+
+_PDF_SKIP_FIXTURES = {
     SkipReason.EMPTY_PDF: _make_empty_pdf,
     SkipReason.SLIDE_DECK: _make_slide_deck_pdf,
     SkipReason.STANDARDS_DRAFT: _make_standards_draft_pdf,
     SkipReason.UNREADABLE: _make_unreadable_pdf,
 }
 
+_SKIP_FIXTURES = {
+    **_PDF_SKIP_FIXTURES,
+    SkipReason.UNSUPPORTED_FORMAT: _make_unsupported_format_ps,
+}
 
-@pytest.mark.parametrize("reason", list(SkipReason))
+
+@pytest.mark.parametrize("reason", list(_PDF_SKIP_FIXTURES))
 def test_run_pipeline_skip_contract(
     reason: SkipReason, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ):
-    path = _SKIP_FIXTURES[reason](tmp_path)
+    path = _PDF_SKIP_FIXTURES[reason](tmp_path)
     if reason is SkipReason.EMPTY_PDF:
         monkeypatch.setattr(
             "tomd.lib.pdf.pipeline.fitz.open",
