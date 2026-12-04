@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import datetime
 import logging
 import re
 import urllib.parse
@@ -21,6 +22,7 @@ from bs4 import BeautifulSoup
 from bs4.element import NavigableString, Tag
 
 from mailing import DEFAULT_USER_AGENT
+from mailing.early_papers import EARLY_PAPER_DATES
 from mailing.historical_meetings import resolve_historical_meeting
 
 logger = logging.getLogger(__name__)
@@ -49,6 +51,35 @@ _SECTION_ANCHOR_RE = re.compile(
     re.IGNORECASE,
 )
 _FIXED_WIDTH_REC_RE = re.compile(r"^\d{2}-\d{4}")
+_LOOSE_DATE_RE = re.compile(r"^(\d{4})-(\d{1,2})-(\d{1,2})$")
+# Soft hyphens, Unicode hyphens/dashes, the minus sign, and the replacement character all
+# appear between date parts on the 2005-2010 pages.
+_DATE_SEPARATOR_RE = re.compile(r"[\u00ad\u2010-\u2015\u2212\ufffd]")
+# A few 2004-2010 rows have a <td> with no opening <tr> right after a </tr>.
+_MISSING_TR_RE = re.compile(r"(?i)(</tr>\s*)(<td\b)")
+_STANDING_DOC_ID_RE = re.compile(r"^sd-\d+$")
+_COMMITTEE_ONLY_PATH = "/jtc1/sc22/wg21/prot/"
+_X3J16_REVISION_RE = re.compile(r"X3J16/(\d{2}-\d{4}R\d+)", re.IGNORECASE)
+
+# The 1996 page relists three 1995 papers as later X3J16 revisions under the
+# same WG21 number. Giving the revisions their own IDs keeps each year's
+# document addressable instead of overwriting the 1995 row.
+REVISION_ID_OVERRIDES: dict[tuple[int, str], str] = {
+    (1996, "95-0190R1"): "n0790r1",
+    (1996, "95-0201R4"): "n0801r4",
+    (1996, "95-0201R5"): "n0801r5",
+    (1996, "95-0218R1"): "n0818r1",
+}
+
+# Document dates open-std lists in a form that cannot be normalized. Each value
+# comes from the paper itself.
+DOCUMENT_DATE_OVERRIDES: dict[str, str] = {
+    # Listed as "2004-07-??"; the paper header reads "16 Jul 2004".
+    "n1661": "2004-07-16",
+    # Listed (and headed) as "2008-1-5", which is day-month order: the PDF was
+    # created 2008-05-19 for the 2008-05 mailing.
+    "n2638": "2008-05-01",
+}
 
 _FORMAT_PRIORITY: dict[str, int] = {
     "html": 0,
@@ -126,15 +157,30 @@ def _normalize_authors(raw: str) -> list[str]:
 
 
 def _normalize_date(raw: str) -> str | None:
-    date_str = raw.strip()
+    """Return ``raw`` as a real ``YYYY-MM-DD`` date, or ``None`` if it is not one.
+
+    Accepts ``YY-MM-DD`` (1990s/2000s pages), single-digit month/day parts, and
+    non-ASCII dash separators. Partial dates such as ``2005-05`` return ``None``.
+    """
+    date_str = _DATE_SEPARATOR_RE.sub("-", raw.strip())
     if not date_str:
         return None
     m = _SHORT_DATE_RE.match(date_str)
     if m:
         yy = int(m.group(1))
         century = 1900 if yy >= 90 else 2000
-        return f"{century + yy:04d}-{m.group(2)}-{m.group(3)}"
-    return date_str
+        parts = (century + yy, int(m.group(2)), int(m.group(3)))
+    else:
+        m = _LOOSE_DATE_RE.match(date_str)
+        if not m:
+            logger.info("Dropping unparseable document date %r", raw)
+            return None
+        parts = (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    try:
+        return datetime.date(*parts).isoformat()
+    except ValueError:
+        logger.info("Dropping invalid document date %r", raw)
+        return None
 
 
 def _infer_intent(title: str) -> str | None:
@@ -187,6 +233,9 @@ def _select_best_link(
         if parsed.scheme not in ("https", "http") or parsed.netloc != base_netloc:
             logger.warning("Skipping off-origin paper URL %s", absolute)
             continue
+        if parsed.path.lower().startswith(_COMMITTEE_ONLY_PATH):
+            logger.info("Skipping committee-only paper URL %s", absolute)
+            continue
 
         path_name = Path(parsed.path).name
         m = _PAPER_LINK_PATTERN.search(path_name)
@@ -234,11 +283,13 @@ def _build_paper_row(
     raw_columns: list[str] | None = None,
     raw_links: list[dict] | None = None,
 ) -> dict:
+    canonical_id = _canonicalize_paper_id(paper_id)
+    document_date = DOCUMENT_DATE_OVERRIDES.get(canonical_id, document_date)
     row: dict = {
         "url": url,
         "filename": filename,
         "type": file_ext,
-        "paper_id": _canonicalize_paper_id(paper_id),
+        "paper_id": canonical_id,
         "title": title,
         "authors": authors,
         "document_date": document_date,
@@ -344,21 +395,22 @@ def _extract_colspan_label(table: Tag, mailing_id: str) -> str:
 def _infer_headerless_col_map(cells: list[Tag]) -> dict[str, int]:
     """Infer column layout for a headerless table row."""
     ncols = len(cells)
+    # J16-number-first rows (2000-2001) keep that layout even when padded with
+    # extra filler cells, so detect them by where the paper link sits.
+    if ncols >= 4:
+        c0_has_link = cells[0].find("a", href=True) is not None
+        c1_has_link = cells[1].find("a", href=True) is not None
+        if not c0_has_link and c1_has_link:
+            if ncols == 4:
+                return {"j16": 0, "wg21": 1, "title": 2, "author": 3}
+            return _ERA4_5COL_HEADERS
     if ncols >= 9:
         return _DEFAULT_9COL_HEADERS
     if ncols >= 8:
         return _DEFAULT_8COL_HEADERS
     if ncols == 5:
-        c0_has_link = cells[0].find("a", href=True) is not None
-        c1_has_link = cells[1].find("a", href=True) is not None
-        if not c0_has_link and c1_has_link:
-            return _ERA4_5COL_HEADERS
         return _LEGACY_5COL_HEADERS
     if ncols == 4:
-        c0_has_link = cells[0].find("a", href=True) is not None
-        c1_has_link = cells[1].find("a", href=True) is not None
-        if not c0_has_link and c1_has_link:
-            return {"j16": 0, "wg21": 1, "title": 2, "author": 3}
         return _ERA4_4COL_HEADERS
     return _DEFAULT_8COL_HEADERS
 
@@ -465,6 +517,18 @@ def _dedupe_papers(papers: list[dict]) -> list[dict]:
     return unique
 
 
+def _expand_colspans(cells: list[Tag]) -> list[Tag]:
+    """Pad each ``colspan=N`` cell with N-1 empty cells so indices match columns."""
+    expanded: list[Tag] = []
+    for cell in cells:
+        expanded.append(cell)
+        if _has_multi_colspan(cell):
+            raw = cell.get("colspan")
+            span = int(str(raw[0] if isinstance(raw, list) else raw).strip())
+            expanded.extend(Tag(name="td") for _ in range(span - 1))
+    return expanded
+
+
 def _parse_table_rows(
     table: Tag,
     page_url: str,
@@ -491,8 +555,12 @@ def _parse_table_rows(
         if row.find_parent("table") is not table:
             continue
         cells = row.find_all(["td", "th"], recursive=False)
-        if not cells or any(_has_multi_colspan(cell) for cell in cells):
+        # Mailing banners are a single spanning cell. Data rows can also carry
+        # a spanning filler cell (e.g. N1330 in 2001), so keep those and expand
+        # the span to preserve column positions.
+        if len(cells) < 2:
             continue
+        cells = _expand_colspans(cells)
         if all(cell.name == "th" for cell in cells):
             continue
         if any(cell.find("table") is not None for cell in cells):
@@ -522,6 +590,8 @@ def _parse_table_rows(
 def _parse_ul_li_section(section_html: str, page_url: str) -> list[dict]:
     """Parse ``<li>WG21/N#### [PS] [PDF]<br><b>Title</b><br><i>Author</i>`` items."""
     parts = re.split(r"(?i)<li\b[^>]*>", section_html)[1:]
+    year_m = _PAGE_YEAR_RE.search(urllib.parse.urlparse(page_url).path)
+    page_year = int(year_m.group(1)) if year_m else None
     papers: list[dict] = []
     for part in parts:
         # Trim trailing closing container tags so we don't absorb later content.
@@ -552,6 +622,10 @@ def _parse_ul_li_section(section_html: str, page_url: str) -> list[dict]:
             matched_url = ""
             filename = ""
             file_ext = ""
+
+        rev_m = _X3J16_REVISION_RE.search(full_text)
+        if rev_m and page_year is not None:
+            paper_id = REVISION_ID_OVERRIDES.get((page_year, rev_m.group(1).upper()), paper_id)
 
         papers.append(
             _build_paper_row(
@@ -807,6 +881,48 @@ def _extract_anchor_text(slice_html: str) -> str:
     return _collapse_ws(BeautifulSoup(inner, "html.parser").get_text())
 
 
+def _year_qualify_standing_document(paper: dict, page_year: int | None) -> None:
+    """Rename a standing document ``sd-N`` to ``sd-N-YYYY`` in place.
+
+    Standing documents are reissued every year under the same number, so the
+    bare number would make each year's copy overwrite the previous one. The year
+    comes from the linked file's directory, falling back to the index page year.
+    """
+    pid = paper["paper_id"]
+    if not _STANDING_DOC_ID_RE.match(pid):
+        return
+    m = _PAGE_YEAR_RE.search(urllib.parse.urlparse(paper["url"]).path) if paper["url"] else None
+    year = m.group(1) if m else (str(page_year) if page_year is not None else None)
+    if year is not None:
+        paper["paper_id"] = f"{pid}-{year}"
+
+
+def _group_early_papers(papers: list[dict], page_year: int) -> dict[str, list[dict]]:
+    """Group a 1992-1994 page's papers into mailings by the month each is dated.
+
+    Uses :data:`EARLY_PAPER_DATES`; a paper missing from it falls back to
+    January of the page year, with a warning.
+    """
+    grouped: dict[str, list[dict]] = {}
+    for paper in papers:
+        _year_qualify_standing_document(paper, page_year)
+        known = EARLY_PAPER_DATES.get(paper["paper_id"])
+        if known is None:
+            logger.warning(
+                "No date for %s on the %s page; filing under %s-01",
+                paper["paper_id"], page_year, page_year,
+            )
+            mailing_id = f"{page_year}-01"
+        else:
+            document_date, mailing_id = known
+            if document_date:
+                paper["document_date"] = document_date
+        paper["mailing_date"] = mailing_id
+        paper["mailing_label"] = ""
+        grouped.setdefault(mailing_id, []).append(paper)
+    return grouped
+
+
 def parse_all_mailings(
     html: str,
     page_url: str,
@@ -817,6 +933,7 @@ def parse_all_mailings(
     ``YYYY-MM``.
     """
     page_year = _detect_page_year(html, page_url)
+    html = _MISSING_TR_RE.sub(r"\1<tr>\2", html)
 
     # Locate all recognized mailing anchors in document order.
     section_matches: list[tuple[int, str, str, str]] = []
@@ -833,14 +950,7 @@ def parse_all_mailings(
     # Era 2 (1992-1994): flat <ul><li> page with no mailing anchors.
     if not section_matches:
         if page_year is not None and re.search(r"(?i)<li\b", html):
-            papers = _parse_ul_li_section(html, page_url)
-            if papers:
-                mailing_id = f"{page_year}-01"
-                mailing_label = f"{page_year} papers"
-                for paper in papers:
-                    paper["mailing_date"] = mailing_id
-                    paper["mailing_label"] = mailing_label
-                return {mailing_id: papers}
+            return _group_early_papers(_parse_ul_li_section(html, page_url), page_year)
         return {}
 
     result: dict[str, list[dict]] = {}
@@ -884,6 +994,7 @@ def parse_all_mailings(
 
         if papers and mailing_id not in result:
             for paper in papers:
+                _year_qualify_standing_document(paper, page_year)
                 paper["mailing_date"] = mailing_id
                 paper["mailing_label"] = mailing_label
             result[mailing_id] = papers
@@ -925,7 +1036,19 @@ def _fetch_year_page(year: str, *, timeout: float = 60.0) -> tuple[str, str]:
         headers={"User-Agent": DEFAULT_USER_AGENT},
     )
     response.raise_for_status()
-    return response.text, url
+    return _decode_page(response.content), url
+
+
+def _decode_page(raw: bytes) -> str:
+    """Decode a year page: UTF-8 when valid, else Windows-1252.
+
+    The pages carry no charset header and most pre-2011 pages are Windows-1252,
+    which httpx would otherwise decode as UTF-8 and garble.
+    """
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw.decode("cp1252", errors="replace")
 
 
 def discover_years(*, timeout: float = 60.0) -> list[str]:
