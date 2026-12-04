@@ -520,7 +520,10 @@ def convert_paper_full(
     if isinstance(title, str) and title:
         md = apply_strip_leading_h1(md, title)
 
-    md = _strip_toc(md)
+    # Plaintext has no Markdown headings to bound a TOC, so stripping could
+    # swallow the body.
+    if source_path.suffix.lower() not in (".txt", ".asc"):
+        md = _strip_toc(md)
     # the rewrites above shift lines: point uncertainty markers at their text again
     md = renumber_uncertain_markers(md)
 

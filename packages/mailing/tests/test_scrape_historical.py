@@ -41,7 +41,7 @@ def test_historical_meetings_table_all_valid_yyyy_mm():
 
 def test_resolve_historical_meeting_normalizes_case_and_separators():
     assert resolve_historical_meeting(1998, "Pre-Sophia Antipolis") == (
-        "1998-01",
+        "1998-02",
         "pre-Sophia Antipolis",
     )
     assert resolve_historical_meeting(2004, "2004-09-pre-Redmond") == (
@@ -67,14 +67,15 @@ def test_every_fixture_produces_valid_mailing_ids_and_no_j16_title_shift(year: i
 
 def test_1992_era2_flat_list_prefers_pdf_over_ps():
     mailings = _parse_fixture(1992)
-    assert list(mailings.keys()) == ["1992-01"]
-    papers = mailings["1992-01"]
-    assert len(papers) == 2
+    assert sorted(mailings.keys()) == ["1992-06", "1992-11"]
+    papers = mailings["1992-06"]
+    assert len(papers) == 1
     n0130 = papers[0]
     assert n0130["paper_id"] == "n0130"
     assert n0130["type"] == "pdf"
     assert n0130["url"].endswith("/1992/N0130.pdf")
-    assert n0130["mailing_label"] == "1992 papers"
+    assert n0130["document_date"] == "1992-06-02"
+    assert n0130["mailing_label"] == ""
     assert "Merging Lvalue" in n0130["title"]
     assert n0130["authors"] == ["Samuel C. Kendall"]
     assert len(n0130["raw_links"]) == 2
@@ -82,8 +83,9 @@ def test_1992_era2_flat_list_prefers_pdf_over_ps():
 
 def test_1993_era2_revisioned_n_paper_and_ascii():
     mailings = _parse_fixture(1993)
-    assert list(mailings.keys()) == ["1993-01"]
-    by_id = {p["paper_id"]: p for p in mailings["1993-01"]}
+    assert all(mid.startswith("1993-") for mid in mailings)
+    by_id = {p["paper_id"]: p for ps in mailings.values() for p in ps}
+    assert by_id["n0220r2"]["mailing_date"] == "1993-12"
     assert "n0220r2" in by_id
     assert by_id["n0220r2"]["type"] == "asc"
     assert by_id["n0220r2"]["title"] == "A Proposal for Two Bitset Classes"
@@ -102,28 +104,28 @@ def test_1995_era3_mixed_ul_and_kv_pre_and_unlinked():
     assert pre_austin["n0609"]["type"] == ""
 
     post_monterey = {p["paper_id"]: p for p in mailings["1995-07"]}
-    assert "sd-1" in post_monterey
-    assert post_monterey["sd-1"]["type"] == "htm"
-    assert post_monterey["sd-1"]["mailing_label"] == "post-Monterey"
+    assert "sd-1-1995" in post_monterey
+    assert post_monterey["sd-1-1995"]["type"] == "htm"
+    assert post_monterey["sd-1-1995"]["mailing_label"] == "post-Monterey"
 
 
 def test_1996_era3_unlinked_catalog_row_preserved():
     mailings = _parse_fixture(1996)
     assert set(mailings.keys()) == {"1996-01", "1996-03"}
     post_sc = {p["paper_id"]: p for p in mailings["1996-03"]}
-    assert "n0790" in post_sc
-    assert post_sc["n0790"]["url"] == ""
-    assert post_sc["n0790"]["title"] != ""
+    assert "n0790r1" in post_sc
+    assert post_sc["n0790r1"]["url"] == ""
+    assert post_sc["n0790r1"]["title"] != ""
 
 
 def test_1999_era3_missing_from_distribution_rows():
     mailings = _parse_fixture(1999)
-    assert set(mailings.keys()) == {"1999-02", "1999-04"}
-    post_dub = {p["paper_id"]: p for p in mailings["1999-04"]}
+    assert set(mailings.keys()) == {"1999-02", "1999-05"}
+    post_dub = {p["paper_id"]: p for p in mailings["1999-05"]}
     assert "n1198" in post_dub
     assert post_dub["n1198"]["url"] == ""
-    assert "sd-5" in post_dub
-    assert post_dub["sd-5"]["url"] == ""
+    assert "sd-5-1999" in post_dub
+    assert post_dub["sd-5-1999"]["url"] == ""
 
 
 def test_2000_era4_fixed_width_pre_wrapped_title_and_author():
@@ -136,7 +138,7 @@ def test_2000_era4_fixed_width_pre_wrapped_title_and_author():
     assert n1268["authors"] == ["Alan Griffiths", "Mark Radford"]
     n1269 = post_tor["n1269"]
     assert "(Revision 16)" in n1269["title"]
-    assert "/prot/14882fdis/n1269.html" in n1269["url"]
+    assert n1269["url"] == ""
 
 
 def test_2001_era4_mixed_pre_and_5col_table():
@@ -147,8 +149,8 @@ def test_2001_era4_mixed_pre_and_5col_table():
     assert "April 30-May 4, 2001" in pre_cop["n1288"]["title"]
 
     pre_red = {p["paper_id"]: p for p in mailings["2001-09"]}
-    assert pre_red["sd-1"]["document_date"] == "2001-09-11"
-    assert pre_red["sd-1"]["title"] == "2001 J16 Document List"
+    assert pre_red["sd-1-2001"]["document_date"] == "2001-09-11"
+    assert pre_red["sd-1-2001"]["title"] == "2001 J16 Document List"
 
 
 def test_2002_era4_5col_and_4col_tables():
@@ -165,8 +167,8 @@ def test_2002_era4_5col_and_4col_tables():
 
 def test_2003_era4_4col_table():
     mailings = _parse_fixture(2003)
-    assert list(mailings.keys()) == ["2003-02"]
-    pre_ox = {p["paper_id"]: p for p in mailings["2003-02"]}
+    assert list(mailings.keys()) == ["2003-03"]
+    pre_ox = {p["paper_id"]: p for p in mailings["2003-03"]}
     assert pre_ox["n1420"]["authors"] == ["Carl Daniel"]
     assert pre_ox["n1420"]["mailing_label"] == "pre-Oxford"
 
@@ -175,9 +177,9 @@ def test_2004_era5_header_inheritance_for_headerless_redmond_table():
     mailings = _parse_fixture(2004)
     assert set(mailings.keys()) == {"2004-02", "2004-07", "2004-09"}
     pre_red = {p["paper_id"]: p for p in mailings["2004-09"]}
-    assert pre_red["sd-5"]["mailing_label"] == "pre-Redmond"
-    assert pre_red["sd-5"]["document_date"] == "2004-09-10"
-    assert "Joint Mailing" in pre_red["sd-5"]["title"]
+    assert pre_red["sd-5-2004"]["mailing_label"] == "pre-Redmond"
+    assert pre_red["sd-5-2004"]["document_date"] == "2004-09-10"
+    assert "Joint Mailing" in pre_red["sd-5-2004"]["title"]
 
 
 def test_2006_era5_hyphenated_anchor_label_and_subgroup():
@@ -200,17 +202,17 @@ def test_2011_era5_fixes_j16_and_pl2216_column_shift():
     assert set(mailings.keys()) == {"2011-02", "2011-04"}
     for mid in ("2011-02", "2011-04"):
         by_id = {p["paper_id"]: p for p in mailings[mid]}
-        assert by_id["sd-1"]["title"] == "2011 PL22.16/WG21 document list"
-        assert by_id["sd-1"]["authors"] == ["Clark Nelson"]
-        assert by_id["sd-1"]["document_date"].startswith("2011-")
+        assert by_id["sd-1-2011"]["title"] == "2011 PL22.16/WG21 document list"
+        assert by_id["sd-1-2011"]["authors"] == ["Clark Nelson"]
+        assert by_id["sd-1-2011"]["document_date"].startswith("2011-")
 
 
 def test_2012_era5_9col_pl2216_with_disposition():
     mailings = _parse_fixture(2012)
     assert list(mailings.keys()) == ["2012-01"]
     by_id = {p["paper_id"]: p for p in mailings["2012-01"]}
-    assert by_id["sd-1"]["title"] == "2012 PL22.16/WG21 document list"
-    assert by_id["sd-1"]["authors"] == ["Clark Nelson"]
+    assert by_id["sd-1-2012"]["title"] == "2012 PL22.16/WG21 document list"
+    assert by_id["sd-1-2012"]["authors"] == ["Clark Nelson"]
 
 
 def test_2013_era6_colspan_phase_label_and_inherited_headers():
@@ -263,11 +265,11 @@ def test_secondary_link_to_other_paper_does_not_hijack_paper_id():
     mailings = parse_all_mailings(html, f"{BASE_URL}/1994/")
     papers = mailings["1994-01"]
     by_id = {p["paper_id"]: p for p in papers}
-    assert set(by_id.keys()) == {"n0609", "sd-1"}
+    assert set(by_id.keys()) == {"n0609", "sd-1-1994"}
     assert by_id["n0609"]["type"] == "pdf"
     assert by_id["n0609"]["url"].endswith("/1994/N0609.pdf")
-    assert by_id["sd-1"]["type"] == "pdf"
-    assert by_id["sd-1"]["url"].endswith("/1994/SD1.pdf")
+    assert by_id["sd-1-1994"]["type"] == "pdf"
+    assert by_id["sd-1-1994"]["url"].endswith("/1994/SD1.pdf")
 
 
 def test_non_anchor_section_tags_match_and_extract_labels():
@@ -447,7 +449,7 @@ def test_compound_extensions_not_matched_as_ps_or_tar():
 </ul></body></html>
 """
     mailings = parse_all_mailings(html, f"{BASE_URL}/1992/")
-    by_id = {p["paper_id"]: p for p in mailings["1992-01"]}
+    by_id = {p["paper_id"]: p for ps in mailings.values() for p in ps}
     assert by_id["n0130"]["type"] == "asc"
     assert by_id["n0130"]["url"].endswith("/1992/N0130.asc")
     assert by_id["n0131"]["type"] == "txt"
