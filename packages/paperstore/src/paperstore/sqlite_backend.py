@@ -601,7 +601,8 @@ class SqliteBackend(StorageBackend):
         # built SERIALIZED, so concurrent reads are safe; writes still go
         # through `with self._conn:` blocks and a single process.
         self._conn = sqlite3.connect(str(db_path), check_same_thread=False)
-        self._conn.execute("PRAGMA busy_timeout = 5000")
+        self._conn.execute("PRAGMA busy_timeout = 30000")
+        self._conn.execute("PRAGMA journal_mode = WAL")
         self._conn.row_factory = sqlite3.Row
         self._conn.executescript(_SCHEMA)
         _migrate(self._conn)
@@ -955,7 +956,7 @@ class SqliteBackend(StorageBackend):
                 params,
             )
 
-    _SOURCE_SUFFIXES = (".pdf", ".html", ".htm")
+    _SOURCE_SUFFIXES = (".pdf", ".html", ".htm", ".txt", ".asc", ".ps")
 
     def reconcile(self) -> dict[str, int]:
         """Backfill DB rows from on-disk artifacts. See ABC for semantics."""

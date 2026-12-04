@@ -22,6 +22,7 @@ class SkipReason(StrEnum):
     SLIDE_DECK = "slide deck"
     STANDARDS_DRAFT = "standards draft"
     UNREADABLE = "unreadable"
+    UNSUPPORTED_FORMAT = "unsupported_format"
 
 
 @dataclass

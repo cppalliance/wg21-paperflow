@@ -23,7 +23,7 @@ from mailing.errors import InvalidSourceUrlError
 logger = logging.getLogger(__name__)
 
 _FETCH_TIMEOUT_SEC = 120
-_ALLOWED_SUFFIXES = (".pdf", ".html", ".htm")
+_ALLOWED_SUFFIXES = (".pdf", ".html", ".htm", ".txt", ".asc", ".ps")
 
 
 def _suffix_from_url(source_url: str) -> str:
