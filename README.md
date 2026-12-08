@@ -83,7 +83,7 @@ paperweight P4003R2
 - `paperweight --help` lists the rest.
 
 To move runvil, update the `rev` of the runvil dependencies in
-`crates/paperweight/Cargo.toml`, fix the crate against it, and commit both in one PR.
+`crates/paperweight/Cargo.toml`, run `cargo build -p paperweight`, and commit the changes together in one PR.
 
 ## Tests
 
