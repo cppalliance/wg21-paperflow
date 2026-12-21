@@ -1211,7 +1211,7 @@ def _assign_emdash_nesting(sections: list[Section]) -> None:
 
 def _annotate_wrap(rendered: str, sec: Section) -> str:
     """Wrap rendered markdown in a colored HTML div for highlight mode."""
-    from tomd.lib.pdf.highlight import KIND_COLORS, CONFIDENCE_BORDERS
+    from tomd.lib.pdf.highlight import KIND_COLORS, CONFIDENCE_BORDERS  # type: ignore[import-not-found]
     bg = KIND_COLORS.get(sec.kind.value, "transparent")
     border = CONFIDENCE_BORDERS.get(sec.confidence.value, "3px solid #ccc")
     kind_label = sec.kind.value.replace("-", " ")
@@ -1642,7 +1642,8 @@ def _join_hyphenated(line: str, nxt: str, prefix: str) -> str:
     ("non-" + "enforced", "effect-" + "parameterized").
     """
     lex = current().lexicon
-    suffix = re.match(r"[A-Za-z]*", nxt).group(0)
+    m = re.match(r"[A-Za-z]*", nxt)
+    suffix = m.group(0) if m else ""
     joined, hyphened = (prefix + suffix).lower(), f"{prefix}-{suffix}".lower()
     if suffix and (lex[joined] or lex[hyphened]):
         return (line if lex[hyphened] >= lex[joined] else line[:-1]) + nxt
@@ -1690,7 +1691,7 @@ def _bridge_code_spaces(spans: list) -> list:
         bridge = not s.text.strip() and i + 1 < len(spans) and spans[i + 1].monospace
         joins = (p is not None and p.monospace and not p.link_url and not s.link_url
                  and (bridge or s.monospace and (p.bold, p.italic) == (s.bold, s.italic)))
-        if joins:
+        if p is not None and joins:
             out[-1] = dataclasses.replace(p, text=p.text + s.text,
                                           bbox=(min(p.bbox[0], s.bbox[0]), min(p.bbox[1], s.bbox[1]),
                                                 max(p.bbox[2], s.bbox[2]), max(p.bbox[3], s.bbox[3])))

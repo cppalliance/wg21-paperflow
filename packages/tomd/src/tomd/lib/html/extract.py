@@ -38,6 +38,16 @@ _PRE_FIELD_RE = re.compile(
 )
 
 
+def _attr_str(tag: Tag, name: str) -> str:
+    """Return a tag attribute value coerced to str (empty if absent)."""
+    raw = tag.get(name)
+    if isinstance(raw, str):
+        return raw
+    if isinstance(raw, list):
+        return " ".join(str(x) for x in raw)
+    return ""
+
+
 def _extract_mailto_email(href: str) -> str:
     """Normalize both ``mailto:`` and the invalid ``mailto://`` to a bare address."""
     return _MAILTO_PREFIX_RE.sub("", href)
@@ -46,8 +56,8 @@ def _extract_mailto_email(href: str) -> str:
 def _extract_mailto_authors(container: Tag) -> list[str]:
     """Extract ``Name <email>`` entries from mailto links in *container*."""
     authors: list[str] = []
-    for a in container.find_all("a", href=lambda h: h and "mailto:" in h):
-        email = _extract_mailto_email(a.get("href", ""))
+    for a in container.find_all("a", href=lambda h: bool(h and "mailto:" in h)):
+        email = _extract_mailto_email(_attr_str(a, "href"))
         name = a.get_text(strip=True)
         if not email:
             continue
@@ -158,8 +168,8 @@ def detect_generator(soup: BeautifulSoup) -> str:
     Checks meta generator tag first, then structural heuristics.
     """
     for meta in soup.find_all("meta"):
-        name = (meta.get("name") or "").lower()
-        content = meta.get("content") or ""
+        name = _attr_str(meta, "name").lower()
+        content = _attr_str(meta, "content")
         if name == "generator":
             if "mpark/wg21" in content:
                 return "mpark"
@@ -367,7 +377,7 @@ def _extract_bikeshed_metadata(soup: BeautifulSoup) -> dict:
 
     time_tag = soup.find("time", class_="dt-updated")
     if time_tag:
-        dt = time_tag.get("datetime") or time_tag.get_text(strip=True)
+        dt = _attr_str(time_tag, "datetime") or time_tag.get_text(strip=True)
         parsed_date = normalize_date(dt)
         if parsed_date:
             metadata["date"] = parsed_date
@@ -402,8 +412,10 @@ def _extract_bikeshed_metadata(soup: BeautifulSoup) -> dict:
 
     # Also collect <dd> elements with explicit editor/author CSS class
     if dl:
-        for dd in dl.find_all("dd", class_=lambda c: c and
-                              ("editor" in c or "author" in c)):
+        for dd in dl.find_all(
+            "dd",
+            class_=lambda c: bool(c and ("editor" in c or "author" in c)),
+        ):
             if dd not in editor_dds:
                 editor_dds.append(dd)
 
@@ -411,14 +423,15 @@ def _extract_bikeshed_metadata(soup: BeautifulSoup) -> dict:
         authors: list[str] = []
         for dd in editor_dds:
             email_link = dd.find(
-                "a", class_=lambda c: c and ("email" in c or "u-email" in c),
+                "a",
+                class_=lambda c: bool(c and ("email" in c or "u-email" in c)),
             )
             if not email_link:
                 email_link = dd.find(
-                    "a", href=lambda h: h and "mailto:" in h,
+                    "a", href=lambda h: bool(h and "mailto:" in h),
                 )
             if email_link:
-                href = email_link.get("href", "")
+                href = _attr_str(email_link, "href")
                 email = _extract_mailto_email(href)
                 name_el = (
                     dd.find("a", class_="p-name")
@@ -736,8 +749,8 @@ def _extract_hatemplate_metadata(soup: BeautifulSoup) -> dict:
             metadata["audience"] = value_span.get_text(" ", strip=True)
         elif "author" in label or "reply" in label or "editor" in label:
             name = value_span.get_text(" ", strip=True)
-            link = value_span.find("a", href=lambda h: h and "mailto:" in h)
-            email = _decode_hatemplate_email(link.get("href", "")) if link else ""
+            link = value_span.find("a", href=lambda h: bool(h and "mailto:" in h))
+            email = _decode_hatemplate_email(_attr_str(link, "href")) if link else ""
             entry = f"{name} <{email}>" if email else name
             if entry:
                 existing = metadata.setdefault("reply-to", [])
@@ -974,7 +987,7 @@ def _recover_name_from_context(soup: BeautifulSoup, email: str) -> str:
     for a in meta_elements:
         if a.name != "a":
             continue
-        href = a.get("href", "")
+        href = _attr_str(a, "href")
         if not href or "mailto:" not in href:
             continue
         href_email = _extract_mailto_email(href)
@@ -1200,8 +1213,9 @@ def strip_boilerplate(soup: BeautifulSoup, generator: str) -> list[str]:
         # "#" anchors, and code-declaration "🔗" anchors. None are content.
         for chrome in soup.find_all(
             "div",
-            class_=lambda c: c
-            and ("marginalizedparent" in c or "sourceLinkParent" in c),
+            class_=lambda c: bool(
+                c and ("marginalizedparent" in c or "sourceLinkParent" in c)
+            ),
         ):
             chrome.decompose()
 

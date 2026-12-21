@@ -83,7 +83,8 @@ def scan_pdf(path: Path, *, max_pages: int) -> tuple[list[PdfHit], bool]:
         for pno in range(min(max_pages, len(doc))):
             page = doc.load_page(pno)
             pw, ph = page.rect.width, page.rect.height
-            blocks = page.get_text("dict").get("blocks") or []
+            raw_dict = page.get_text("dict")
+            blocks = (raw_dict.get("blocks") or []) if isinstance(raw_dict, dict) else []
             for blk in blocks:
                 if blk.get("type") != 0:
                     continue
@@ -227,9 +228,10 @@ def analyze_paper_bundle(
 ) -> dict[str, object]:
     pdf_hits: list[PdfHit] = []
     pdf_error = ""
-    if sources.get("pdf") is not None:
+    pdf_src = sources.get("pdf")
+    if pdf_src is not None:
         try:
-            pdf_hits, _ = scan_pdf(sources["pdf"], max_pages=max_pdf_pages)
+            pdf_hits, _ = scan_pdf(pdf_src, max_pages=max_pdf_pages)
         except Exception as e:
             pdf_error = f"{type(e).__name__}: {e}"
 

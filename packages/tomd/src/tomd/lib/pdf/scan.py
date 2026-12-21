@@ -25,8 +25,9 @@ from collections import Counter
 import fitz
 
 from ._fitz_lock import _FITZ_LOCK
+from .checks.base import AreaContext
 from .checks.data_or_format import likelihood_data
-from .checks.registry import AreaContext, run_region_checks
+from .checks.registry import run_region_checks
 from .scan_model import MODEL, likelihood
 from .summary import generator as _generator
 from tomd.domain.elements import Confidence

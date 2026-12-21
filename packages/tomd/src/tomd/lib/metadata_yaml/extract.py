@@ -81,9 +81,11 @@ def extract_metadata(sections: list[Section]) -> tuple[dict[str, str | list[str]
                     raw = _MULTI_SPACE_RE.sub(" ", raw).strip()
                     raw = _LEADING_TRAILING_COMMA_RE.sub("", raw)
                     if raw:
-                        if "reply-to" not in meta:
-                            meta["reply-to"] = []
-                        meta["reply-to"].append(raw)
+                        existing = meta.get("reply-to")
+                        if not isinstance(existing, list):
+                            existing = []
+                            meta["reply-to"] = existing
+                        existing.append(raw)
                     consumed = True
                     continue
 

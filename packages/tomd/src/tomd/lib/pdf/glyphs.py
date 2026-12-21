@@ -141,7 +141,7 @@ def collect_glyph_candidates(page: "pymupdf.Page") -> list[GlyphCandidate]:
     recurs in the resource dict - collapse to one. Two distinct glyphs
     cannot share an identical rect, so position dedup is lossless.
     """
-    page_num = page.number + 1
+    page_num = (page.number or 0) + 1
     try:
         image_records = page.get_images(full=True)
     except Exception:  # pymupdf raises on malformed resource dicts
@@ -164,7 +164,12 @@ def collect_glyph_candidates(page: "pymupdf.Page") -> list[GlyphCandidate]:
                 continue
             bbox = (float(rect.x0), float(rect.y0),
                     float(rect.x1), float(rect.y1))
-            key = tuple(round(v, 1) for v in bbox)
+            key = (
+                round(bbox[0], 1),
+                round(bbox[1], 1),
+                round(bbox[2], 1),
+                round(bbox[3], 1),
+            )
             if key in seen:
                 continue
             seen.add(key)
@@ -189,7 +194,10 @@ def collect_text_emoji_bboxes(
         raw = page.get_text("rawdict")
     except Exception:
         _log.warning("page %d: rawdict failed (glyph pass)",
-                     page.number + 1, exc_info=True)
+                     (page.number or 0) + 1, exc_info=True)
+        return []
+
+    if not isinstance(raw, dict):
         return []
 
     bboxes: list[tuple[float, float, float, float]] = []

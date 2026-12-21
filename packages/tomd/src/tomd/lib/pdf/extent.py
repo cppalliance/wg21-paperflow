@@ -312,7 +312,7 @@ def _block(pd, cand, pg, side, h, others):
             # a prose line runs past the table - unless the line is the table's own labels,
             # each over a column, running a little past the body's text
             al0 = [_aligned(p, cols_) for p in _pieces(sorted(full, key=lambda w: w[0]))]
-            if not (all(a is not None for a in al0) and len({i for a in al0 for i in a}) >= 2
+            if not (all(a is not None for a in al0) and len({i for a in al0 if a is not None for i in a}) >= 2
                     and all(w[0] >= x0 - 60 and w[2] <= x1 + 60 for w in full)):
                 stop("prose", ln)
                 break

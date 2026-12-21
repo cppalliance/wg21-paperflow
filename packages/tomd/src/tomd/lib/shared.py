@@ -789,8 +789,9 @@ def parse_author_lines(lines, clean_line=None, skip_line=None):
     if clean_line is None:
         clean_line = str.strip
     if skip_line is None:
-        def skip_line(_):
+        def _never_skip(_):
             return False
+        skip_line = _never_skip
 
     authors = []
     pending_name = None

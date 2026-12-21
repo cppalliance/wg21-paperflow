@@ -41,7 +41,10 @@ def _pieces(t: Section) -> list[tuple[int, tuple[float, float, float, float]]]:
             b = boxes.get(ln.page_num)
             boxes[ln.page_num] = ln.bbox if b is None else (
                 min(b[0], ln.bbox[0]), min(b[1], ln.bbox[1]), max(b[2], ln.bbox[2]), max(b[3], ln.bbox[3]))
-    return sorted((int(pg), tuple(float(v) for v in bb)) for pg, bb in boxes.items())
+    return sorted(
+        (int(pg), (float(bb[0]), float(bb[1]), float(bb[2]), float(bb[3])))
+        for pg, bb in boxes.items()
+    )
 
 
 def gate_id(t: Section) -> str:

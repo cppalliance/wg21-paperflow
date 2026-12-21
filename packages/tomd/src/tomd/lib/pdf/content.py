@@ -33,6 +33,7 @@ this grid; they do not build it.
 import logging
 import re
 from collections import Counter
+from typing import Any
 
 from .pagecache import _dedup_words
 from .types import Line, Span, TableCandidate
@@ -130,7 +131,7 @@ def build(words, hrules=(), specialists=None):
     region (a specialist's evidence at the row level: a drawn line between
     two text lines separates rows; no line is not evidence of anything)."""
     sp = dict(SPECIALISTS, **(specialists or {}))
-    trace = {"specialists": {}}
+    trace: dict[str, Any] = {"specialists": {}}
     lines = visual_lines(words)
     if len(lines) < 2:
         return [], {"abstain": "fewer than two lines"}

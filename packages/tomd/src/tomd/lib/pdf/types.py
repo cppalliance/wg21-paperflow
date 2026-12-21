@@ -4,7 +4,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from tomd.domain.elements import Confidence
 from tomd.lib import DOC_NUM_PATTERN, SECTION_NUM_PATTERN
@@ -35,6 +35,7 @@ class Line:
     spans: list[Span] = field(default_factory=list)
     bbox: tuple[float, float, float, float] = (0, 0, 0, 0)
     page_num: int = 0
+    joins_prev: bool = field(default=False, repr=False, compare=False)
 
     @property
     def text(self) -> str:
@@ -169,7 +170,7 @@ class Section:
     spatial_text: str = ""
     page_num: int = 0
     font_size: float = 0.0
-    metadata: dict[str, object] = field(default_factory=dict)
+    metadata: dict[str, Any] = field(default_factory=dict)
     columns: list[list[list[Span]]] = field(default_factory=list)
     fence_lang: str = "cpp"
     indent_level: int = 0
@@ -193,6 +194,11 @@ class TableCandidate:
     rows: list[list[list[Line]]]
     bboxes: dict[int, tuple[float, float, float, float]] = field(default_factory=dict)
     flags: list[str] = field(default_factory=list)
+    section: Section | None = field(default=None, repr=False, compare=False)
+    dropped_headers: dict[Any, Any] = field(default_factory=dict, repr=False, compare=False)
+    pieces: list[Any] = field(default_factory=list, repr=False, compare=False)
+    trace: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+    region: Any = field(default=None, repr=False, compare=False)
 
     @property
     def pages(self) -> list[int]:

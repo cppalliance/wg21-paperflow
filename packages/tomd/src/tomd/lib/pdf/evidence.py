@@ -52,14 +52,17 @@ class Record:
     doc_measure: DocMeasure | None = None
 
     def nominate(self, scan: str, page: int, bbox: Box, cue: str, info: str, value=None) -> None:
-        self.entries.append(Entry("nominated", scan, page, tuple(bbox), cue, info, value))
+        box: Box = (bbox[0], bbox[1], bbox[2], bbox[3])
+        self.entries.append(Entry("nominated", scan, page, box, cue, info, value))
 
     def exclude(self, scan: str, page: int, bbox: Box, rule: str, info: str, value=None) -> None:
-        self.entries.append(Entry("excluded", scan, page, tuple(bbox), rule, info, value))
+        box: Box = (bbox[0], bbox[1], bbox[2], bbox[3])
+        self.entries.append(Entry("excluded", scan, page, box, rule, info, value))
 
     def feature(self, scan: str, page: int, bbox: Box, name: str, info: str, value,
                 observed: bool = True) -> None:
-        self.entries.append(Entry("feature", scan, page, tuple(bbox), name, info, value, observed))
+        box: Box = (bbox[0], bbox[1], bbox[2], bbox[3])
+        self.entries.append(Entry("feature", scan, page, box, name, info, value, observed))
 
     def on_page(self, page: int, kind: str | None = None) -> list[Entry]:
         return [e for e in self.entries if e.page == page and (kind is None or e.kind == kind)]

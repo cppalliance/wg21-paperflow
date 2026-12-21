@@ -293,8 +293,10 @@ def extract_page_images(
     :func:`finalize_extraction`.
     """
     doc = page.parent
-    page_num = page.number + 1                     # 1-based for downstream
+    page_num = (page.number or 0) + 1                     # 1-based for downstream
     candidates: list[_PageImageCandidate] = []
+    if doc is None:
+        return candidates
 
     try:
         image_records = page.get_images(full=True)

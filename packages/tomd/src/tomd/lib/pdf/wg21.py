@@ -358,8 +358,13 @@ def extract_metadata_from_blocks(blocks: list[Block],
                 continue
 
             found_any = True
-            label = m.group(1) if m else bare_m.group(1)
-            remainder = stripped_text[m.end():].strip() if m else ""
+            if m:
+                label = m.group(1)
+                remainder = stripped_text[m.end():].strip()
+            else:
+                assert bare_m is not None
+                label = bare_m.group(1)
+                remainder = ""
 
             value_lines = []
             if remainder:

@@ -108,8 +108,8 @@ class CodeStream:
                 info["unit_start"] = True
                 if s.startswith("template"):
                     self.pending_template = not ("{" in s or ";" in s)
-            elif _FUNC.search(s) and not s.startswith(("}", ")", "]")):
-                name = _FUNC.search(s).group(1).split("::")[-1]
+            elif (fm_head := _FUNC.search(s)) is not None and not s.startswith(("}", ")", "]")):
+                name = fm_head.group(1).split("::")[-1]
                 if name not in _KEYWORDS:
                     info["unit_start"] = True
             m = _NAME_AFTER.search(s)

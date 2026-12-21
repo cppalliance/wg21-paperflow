@@ -170,6 +170,8 @@ def classify(page) -> list[dict]:
         if k == "i":
             return None
         d = by_seq().get(i)
+        if d is None:
+            return None
         rects = opaque_rects(i, x, y)
         if not rects:                            # a path that is not a rectangle there
             return None

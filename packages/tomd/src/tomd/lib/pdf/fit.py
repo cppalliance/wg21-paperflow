@@ -181,8 +181,13 @@ def fit(page, bbox, words, columns) -> dict:
         return next((k for k in range(len(edges) - 1) if edges[k] <= v <= edges[k + 1]), None)
     # a merged cell's band is the top band its words sit in; a word's column the
     # drawn cell's first column (a spanning row is one cell of the reading)
-    bands = {min(band_of((w[1] + w[3]) / 2, ys) for w in inside_frame if owner.get(id(w)) == c)
-             for c in {owner[id(w)] for w in inside_frame if id(w) in owner}}
+    bands = {
+        min(b for w in inside_frame if owner.get(id(w)) == c
+            and (b := band_of((w[1] + w[3]) / 2, ys)) is not None)
+        for c in {owner[id(w)] for w in inside_frame if id(w) in owner}
+        if any(band_of((w[1] + w[3]) / 2, ys) is not None
+               for w in inside_frame if owner.get(id(w)) == c)
+    }
     cols_used = {i for w in inside_frame if id(w) in owner for _, i in cells[owner[id(w)]]}
     nread = max((len(r) for r in columns), default=0)
     if len(bands) != len(columns) or len(cols_used) != nread:

@@ -6,7 +6,8 @@ import re
 import urllib.parse
 from collections import deque
 
-from bs4 import BeautifulSoup, CData, Comment, ProcessingInstruction, Tag, NavigableString
+from bs4 import BeautifulSoup, CData, Comment, ProcessingInstruction, Tag
+from bs4.element import AttributeValueList, NavigableString
 
 from tomd.lib import tables as _tables
 from tomd.lib.shared import CODE_LANG_LABELS, strip_format_chars, ALLOWED_LINK_SCHEMES
@@ -27,6 +28,37 @@ _BLOCK_TAGS = frozenset({
     "table", "ul", "ol", "blockquote", "div", "section",
     "dl", "hr", "figure",
 })
+
+
+def _tag_classes(tag: Tag) -> list[str]:
+    """Return a tag's CSS class list as plain strings."""
+    raw = tag.get("class")
+    if isinstance(raw, list):
+        return [str(c) for c in raw]
+    if isinstance(raw, str):
+        return raw.split()
+    return []
+
+
+def _attr_str(tag: Tag, name: str) -> str:
+    """Return a tag attribute value coerced to str (empty if absent)."""
+    raw = tag.get(name)
+    if isinstance(raw, str):
+        return raw
+    if isinstance(raw, list):
+        return " ".join(str(x) for x in raw)
+    return ""
+
+
+def _attr_int(tag: Tag, name: str, default: int = 1) -> int:
+    """Parse an integer HTML attribute such as colspan/rowspan."""
+    raw = tag.get(name)
+    if raw is None or isinstance(raw, list):
+        return default
+    try:
+        return int(raw)
+    except (ValueError, TypeError):
+        return default
 
 
 _INLINE_PARENT_TAGS = frozenset({
@@ -76,7 +108,8 @@ def _fix_misnested_blocks(soup: BeautifulSoup) -> None:
             ):
                 collected_inline.clear()
                 return
-            wrapper = soup.new_tag(tag_name, **tag_attrs)
+            wrapper = soup.new_tag(tag_name)
+            wrapper.attrs.update(tag_attrs)
             for node in collected_inline:
                 wrapper.append(node.extract())
             parent_tag.insert_before(wrapper)
@@ -297,9 +330,15 @@ _EELIS_HEADING_DEMOTION = 2
 
 def _remove_class_token(tag: Tag, token: str) -> None:
     """Drop one class token, keeping co-occurring classes intact."""
-    classes = tag.get("class", [])
-    if token in classes:
+    classes = tag.get("class")
+    if isinstance(classes, list) and token in classes:
         classes.remove(token)
+    elif isinstance(classes, str) and token in classes.split():
+        remaining = [c for c in classes.split() if c != token]
+        if remaining:
+            tag["class"] = AttributeValueList(remaining)
+            return
+        classes = []
     if not classes and "class" in tag.attrs:
         del tag["class"]
 
@@ -390,7 +429,7 @@ def _normalize_eelis_wording(soup: BeautifulSoup) -> None:
         for br in span.find_all("br"):
             br.replace_with("\n")
         code = soup.new_tag("code")
-        code["class"] = ["cpp"]
+        code["class"] = AttributeValueList(["cpp"])
         for child in list(span.children):
             code.append(child.extract())
         span.append(code)
@@ -672,7 +711,7 @@ def _is_code_paragraph(el: Tag) -> bool:
         if isinstance(child, NavigableString):
             if child.strip():
                 return False
-        elif child.name == "span" and "code" in (child.get("class") or []):
+        elif isinstance(child, Tag) and child.name == "span" and "code" in _tag_classes(child):
             has_code_span = True
         else:
             return False
@@ -893,11 +932,11 @@ def _detect_code_language(el: Tag) -> str:
     inspected: obvious non-C++ shapes stay unlabeled and everything else falls
     back to the WG21 ``cpp`` default.
     """
-    lang = _lang_from_classes(el.get("class", []))
+    lang = _lang_from_classes(_tag_classes(el))
     if lang is None and el.name == "code":
         parent = el.parent
         if parent and parent.name == "pre":
-            lang = _lang_from_classes(parent.get("class", []))
+            lang = _lang_from_classes(_tag_classes(parent))
     if lang is not None:
         return lang
     return _lang_from_content(el.get_text())
@@ -905,7 +944,7 @@ def _detect_code_language(el: Tag) -> str:
 
 def _render_div(el: Tag, generator: str) -> str | None:
     """Render a div - dispatch by class."""
-    classes = el.get("class", [])
+    classes = _tag_classes(el)
 
     if "sourceCode" in classes:
         pre = el.find("pre")
@@ -945,7 +984,7 @@ def _render_wording_div(el: Tag, generator: str) -> str:
     and only to decide whether the content's own inline ``<ins>`` /
     ``<del>`` tags are redundant with it (``lib.wording_cleanup``).
     """
-    classes = el.get("class", [])
+    classes = _tag_classes(el)
     # Class-selection precedence stays local. Do not reorder these.
     if "wording-add" in classes:
         div_class = "wording-add"
@@ -1029,7 +1068,7 @@ def _render_list_item(li: Tag, prefix: str, generator: str) -> list[str]:
     leading_p_used = False
     for child in list(li.children):
         is_block = isinstance(child, Tag) and child.name in _LIST_ITEM_BLOCK_TAGS
-        if is_block and child.name == "p" and not seen_block and not leading_p_used:
+        if isinstance(child, Tag) and is_block and child.name == "p" and not seen_block and not leading_p_used:
             leading_p_used = True          # leading <p> is part of the label
             label_run.append(child)
             continue
@@ -1197,10 +1236,7 @@ def _denormalize_table(el: Tag) -> list[list[str]]:
     for tr in trs:
         col_count = 0
         for cell in tr.find_all(["th", "td"], recursive=False):
-            try:
-                col_count += int(cell.get("colspan", 1))
-            except (ValueError, TypeError):
-                col_count += 1
+            col_count += _attr_int(cell, "colspan", 1)
         if col_count > max_cols:
             max_cols = col_count
     num_rows = len(trs)
@@ -1222,14 +1258,8 @@ def _denormalize_table(el: Tag) -> list[list[str]]:
 
             text = escape_pipe_in_cell(_inline_text(cell).strip())
             text = _COLLAPSE_WS_RE.sub(" ", text)
-            try:
-                rs = int(cell.get("rowspan", 1))
-            except (ValueError, TypeError):
-                rs = 1
-            try:
-                cs = int(cell.get("colspan", 1))
-            except (ValueError, TypeError):
-                cs = 1
+            rs = _attr_int(cell, "rowspan", 1)
+            cs = _attr_int(cell, "colspan", 1)
 
             for dr in range(rs):
                 for dc in range(cs):
@@ -1632,7 +1662,7 @@ def _inline_text_nodes(nodes, skip_classes: frozenset[str] = frozenset()) -> str
                 continue
 
             if tag == "a":
-                href = child.get("href", "")
+                href = _attr_str(child, "href")
                 text = inner.strip()
                 if href and text:
                     if href.startswith("#"):

@@ -1688,7 +1688,7 @@ def _filter_sections_inside_vector_images(
     *,
     threshold: float = _SECTION_INSIDE_VECTOR_THRESHOLD,
     structural_threshold: float = _STRUCTURAL_INSIDE_VECTOR_THRESHOLD,
-) -> tuple[list[Section], dict[int, list[tuple[str, str]]]]:
+) -> tuple[list[Section], dict[int, list[tuple[str, str]]], set[int]]:
     """Drop text duplicated by a surviving image; capture sub-captions.
 
     The image already shows the line's text content as rasterised
@@ -2262,7 +2262,10 @@ def run_pipeline(
                     page = doc[pg_num]
                 page_widths[pg_num] = page.rect.width
                 if page.rotation:
-                    page_rotations[pg_num] = tuple(page.rotation_matrix)
+                    rot_m = page.rotation_matrix
+                    page_rotations[pg_num] = (
+                        rot_m.a, rot_m.b, rot_m.c, rot_m.d, rot_m.e, rot_m.f,
+                    )
                 page_height = max(page_height, page.rect.height)
 
                 mupdf_blocks = extract_mupdf(page, pg_num)
@@ -2279,7 +2282,7 @@ def run_pipeline(
                 attach_links(spatial_blocks, links)
 
                 raster_candidates = extract_page_images(page, spatial_blocks)
-                if extract_vector:
+                if extract_vector and vector_stats is not None:
                     vector_candidates, page_vector_stats = extract_page_vector_images(
                         page, spatial_blocks, whiteout_text=whiteout_text,
                     )
@@ -2340,7 +2343,8 @@ def run_pipeline(
                 # column-rule tables, and tables bounded by horizontal rules
                 # (booktabs, shaded bands). They read the page upright; a
                 # rotated page is not read by them yet (recorded).
-                words = page.get_text("words")
+                raw_words = page.get_text("words")
+                words = raw_words if isinstance(raw_words, list) else []
                 page_words.append(words)
                 if pg_num in page_rotations:
                     current().record.exclude("rules", pg_num, tuple(page.rect), _ROTATED_NOT_READ, "paths")
@@ -2364,7 +2368,7 @@ def run_pipeline(
                 # this dominates conversion time on large documents.
                 try:
                     ft = page.find_tables()
-                    if ft.tables:
+                    if ft is not None and ft.tables:
                         # On rotated pages find_tables() reports bboxes in
                         # reading (display) space while extract_mupdf blocks
                         # stay in unrotated page space. Pass the rotation
@@ -2424,9 +2428,13 @@ def run_pipeline(
                 current().reader_error("tagged", None, exc)
                 tagged_tables = []
 
-            pdf_info_date = _parse_pdf_info_date(doc.metadata.get("creationDate", ""))
-            pdf_info_title = (doc.metadata.get("title") or "").strip()
-            doc_metadata = dict(doc.metadata)
+            raw_meta = doc.metadata or {}
+            doc_metadata: dict[str, str | None] = {
+                str(k): (v if isinstance(v, str) or v is None else str(v))
+                for k, v in raw_meta.items()
+            }
+            pdf_info_date = _parse_pdf_info_date(doc_metadata.get("creationDate") or "")
+            pdf_info_title = (doc_metadata.get("title") or "").strip()
         finally:
             if doc is not None:
                 doc.close()
@@ -2920,7 +2928,7 @@ def run_pipeline(
             sec.kind = SectionKind.PARAGRAPH
             sec.table_kind = None
             sec.table_strategy = None
-            sec.columns = None
+            sec.columns = []
 
     texts = [sec.text.split("\n")[0].strip() for sec in sections]
     full_texts = [sec.text for sec in sections]

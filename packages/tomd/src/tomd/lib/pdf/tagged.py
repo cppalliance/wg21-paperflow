@@ -88,7 +88,7 @@ def _join_rows(lines: list[Line]) -> list[Line]:
         tall = (r0 is not None
                 and r0.bbox[1] <= yc <= r0.bbox[3] and ln.bbox[1] <= (r0.bbox[1] + r0.bbox[3]) / 2 <= ln.bbox[3]
                 and min(len(ln.text.strip()), len(r0.text.strip())) <= _SHORT_GLYPH)
-        if rows and r0.page_num == ln.page_num and (abs((r0.bbox[1] + r0.bbox[3]) / 2 - yc) < _SAME_BASELINE or tall):
+        if r0 is not None and r0.page_num == ln.page_num and (abs((r0.bbox[1] + r0.bbox[3]) / 2 - yc) < _SAME_BASELINE or tall):
             rows[-1].append(ln)
         else:
             rows.append([ln])

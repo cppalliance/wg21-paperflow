@@ -364,7 +364,7 @@ def _vertical_spans(drawings) -> list[tuple[float, float, float, float]]:
             b[0], b[2], b[3] = min(b[0], x0), max(b[2], x1), max(b[3], y1)
         else:
             boxes.append([x0, y0, x1, y1])
-    return [tuple(b) for b in boxes if b[2] - b[0] > _RULE_MIN_LEN]
+    return [(b[0], b[1], b[2], b[3]) for b in boxes if b[2] - b[0] > _RULE_MIN_LEN]
 
 
 def _segments(drawings):
@@ -1117,7 +1117,9 @@ def _bands_to_table(page_num, in_x, bands, x0, x1, header_above,
                 return sum(1 for s in seps if w[0] >= s) - 1
             col_x: dict[int, float] = {}
             for w in (w for ws in row_words for w in ws):
-                col_x[col_of(w)] = min(col_x.get(col_of(w), w[0]), w[0])
+                ci = col_of(w)
+                prev_x = col_x.get(ci)
+                col_x[ci] = w[0] if prev_x is None else min(prev_x, w[0])
             aligned = {col_of(w) for w in above
                        if abs(w[0] - col_x.get(col_of(w), -1e9)) <= _COL_START_TOL}
             if len(aligned) >= 2:

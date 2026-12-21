@@ -156,7 +156,8 @@ def _front_matter_keys(md_text: str) -> tuple[str, ...]:
 def normalize(md_text: str) -> NormalizedDoc:
     m = _FRONT_MATTER_RE.match(md_text)
     body = md_text[m.end():] if m else md_text
-    tokens = _AST(body)
+    raw_tokens = _AST(body)
+    tokens: list[dict] = raw_tokens if isinstance(raw_tokens, list) else []
     blocks: list[Block] = []
     for tok in tokens:
         block = _block_from_token(tok)
@@ -188,7 +189,7 @@ _STRUCT_KIND = {"list": "list", "code": "code", "table": "table"}
 
 
 def _present_axes(expected: NormalizedDoc) -> set[str]:
-    present = set(_ALWAYS_PRESENT)
+    present: set[str] = set(_ALWAYS_PRESENT)
     for axis, kind in _STRUCT_KIND.items():
         if any(blk.kind == kind for blk in expected.blocks):
             present.add(axis)

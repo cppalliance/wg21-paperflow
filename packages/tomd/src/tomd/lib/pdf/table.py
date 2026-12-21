@@ -1324,7 +1324,7 @@ def _detect_side_by_side_tables(
         # every header column has at least one body line on it. Mirror of
         # the atomized-header recovery below, which repairs the opposite
         # imbalance (body wider than the header block).
-        if len(cols) > len(col_xs):
+        if cols is not None and len(cols) > len(col_xs):
             body_line_xs = [ln.bbox[0] for _, b in body_candidates for ln in b.lines]
             clusters_on_header = all(
                 any(abs(cx - hx) <= _COLUMN_X_TOLERANCE for hx in cols)
@@ -1404,7 +1404,7 @@ def _detect_side_by_side_tables(
         if split_hdr is not None:
             atomized_hdr = split_hdr
             citation_header = True
-            if len(col_xs) > len(cols):
+            if cols is not None and len(col_xs) > len(cols):
                 body_line_xs = [
                     ln.bbox[0]
                     for idx, b in body_candidates
@@ -1426,7 +1426,7 @@ def _detect_side_by_side_tables(
                                i, page)
                     i += 1
                     continue
-        elif len(col_xs) > len(cols):
+        elif cols is not None and len(col_xs) > len(cols):
             if _seed_is_mid_table(blocks, i, col_xs, used):
                 _log.debug("SBS reject: seed %d on page %d is mid-table (already consumed)",
                             i, page)
@@ -1473,7 +1473,7 @@ def _detect_side_by_side_tables(
                                 i, page, len(ext_xs), len(col_xs))
                     i += 1
                     continue
-        elif len(cols) == 2:
+        elif cols is not None and len(cols) == 2:
             citation_header = _header_is_citation_section(
                 _sbs_cells_from_blocks(blocks, {i}, cols))
         # A regular header row block is not skipped here in the pre-pass:
@@ -2014,8 +2014,8 @@ def _detect_inline_grid_tables(
 
         strategy = TableStrategy.PIPE_TABLE
         for row in all_rows_data:
-            for cell_spans in row:
-                if any("\n" in s.text for s in cell_spans):
+            for spans_in_cell in row:
+                if any("\n" in s.text for s in spans_in_cell):
                     strategy = TableStrategy.HTML_TABLE
                     break
             if strategy == TableStrategy.HTML_TABLE:
@@ -2602,9 +2602,9 @@ def _assemble_banded_run(
         for row in rows:
             if header is None:
                 header = row
-                header_norm = _norm_row_texts(header)
+                header_norm = _norm_row_texts(row)
                 continue
-            if _banded_header_match(row, header_norm):
+            if header_norm is not None and _banded_header_match(row, header_norm):
                 continue
             current["rows"].append(row)
 
@@ -2614,7 +2614,7 @@ def _assemble_banded_run(
     # category because the classifier's merged rows cross category
     # boundaries.
     all_rows = [r for cat in categories for r in cat["rows"]]
-    if not all_rows:
+    if not all_rows or header is None:
         return [], set(), set()
     kind_val, strategy_val, _ = _classify_and_annotate(all_rows)
 
@@ -3692,6 +3692,7 @@ def _detect_horizontal_row_tables(
                     "Pass 3 completed run from find_tables grid: page %d, "
                     "+%d row(s), %d total",
                     blocks[i].page_num, len(left_behind), len(run))
+            col_positions = cols
             rows: list[list[list]] = []
             all_lines = []
             for idx in run:
@@ -3705,7 +3706,7 @@ def _detect_horizontal_row_tables(
                         all_lines.append(ln)
                         best_col = min(
                             range(ncols),
-                            key=lambda ci: abs(ln.bbox[0] - cols[ci]),
+                            key=lambda ci: abs(ln.bbox[0] - col_positions[ci]),
                         )
                         prev = rows[-1]
                         if prev[best_col]:
@@ -3725,7 +3726,7 @@ def _detect_horizontal_row_tables(
                     ln_x = ln.bbox[0]
                     best_col = min(
                         range(ncols),
-                        key=lambda ci: abs(ln_x - cols[ci]),
+                        key=lambda ci: abs(ln_x - col_positions[ci]),
                     )
                     if row[best_col]:
                         row[best_col].append(Span(text=" "))
@@ -5603,8 +5604,8 @@ def _check_collective_coverage(
     while (scan < len(blocks)
            and blocks[scan].page_num == table_page
            and (_is_column_aligned_orphan(blocks[scan], column_xs)
-                or (_block_column_positions(blocks[scan]) is not None
-                    and _is_subset_columns(_block_column_positions(blocks[scan]), ref_cols)))):
+                or ((bcols := _block_column_positions(blocks[scan])) is not None
+                    and _is_subset_columns(bcols, ref_cols)))):
         scan += 1
 
     col_ybands: dict[int, set[int]] = {}

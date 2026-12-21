@@ -287,7 +287,9 @@ def _rows(sec: Section) -> list[list[str]]:
 def _reading(secs: list[Section]) -> list[list[str]]:
     rows: list[list[str]] = []
     for k, sec in enumerate(secs):
-        rows += ([list(SEP)] if k else []) + _rows(sec)
+        if k:
+            rows.append(list(SEP))
+        rows.extend(_rows(sec))
     return rows
 
 

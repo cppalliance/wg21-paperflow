@@ -117,7 +117,8 @@ def render_pdf_pages(pdf_path: Path, out_dir: Path, dpi: int = _RENDER_DPI) -> l
     written: list[Path] = []
     doc = pymupdf.open(str(pdf_path))
     try:
-        for i, page in enumerate(doc):
+        for i in range(len(doc)):
+            page = doc[i]
             dest = out_dir / f"page-{i + 1:03d}.png"
             page.get_pixmap(dpi=dpi).save(str(dest))
             written.append(dest)

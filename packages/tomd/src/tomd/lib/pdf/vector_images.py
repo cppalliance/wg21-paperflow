@@ -779,7 +779,7 @@ def _drawing_coverage_sum(
     total = 0.0
     for drawing in drawings:
         rect = drawing.get("rect")
-        if rect is None:
+        if not isinstance(rect, pymupdf.Rect):
             continue
         ix0 = max(cx0, rect.x0)
         iy0 = max(cy0, rect.y0)
@@ -1319,7 +1319,7 @@ def extract_page_vector_images(
       9. Return one :class:`_PageImageCandidate` per cluster with
          ``source="vector"`` and a synthetic negative ``xref``.
     """
-    page_num = page.number + 1
+    page_num = (page.number or 0) + 1
     candidates: list[_PageImageCandidate] = []
     reasons: dict[str, int] = {}
 

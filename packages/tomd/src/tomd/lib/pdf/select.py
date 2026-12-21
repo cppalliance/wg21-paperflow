@@ -30,7 +30,7 @@ section's table kind and rendering strategy.
 import logging
 import re
 from collections import Counter, defaultdict
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from difflib import SequenceMatcher
 
 from .judge import answer_pick, judge_request, region_readings
@@ -547,8 +547,9 @@ VOTE_LABELS = {
 
 def vote_header(labels: list[str]) -> bool:
     """These cell texts form a poll header (see VOTE_LABELS)."""
-    sides = [VOTE_LABELS.get(" ".join(t.lower().split())) for t in labels]
-    if len(sides) < 3 or None in sides or 1 not in sides or -1 not in sides:
+    raw_sides = [VOTE_LABELS.get(" ".join(t.lower().split())) for t in labels]
+    sides = [s for s in raw_sides if s is not None]
+    if len(sides) != len(raw_sides) or len(sides) < 3 or 1 not in sides or -1 not in sides:
         return False
     return sides == sorted(sides, reverse=True)
 
@@ -1138,14 +1139,14 @@ def select_tables(tomd_sections: list[Section],
                   ruled: list[TableCandidate],
                   tagged: list[TableCandidate],
                   blocks: list[Block],
-                  polls: list[TableCandidate] = (),
+                  polls: Sequence[TableCandidate] = (),
                   rejected: list[TableCandidate] | None = None,
-                  codepairs: list[TableCandidate] = (),
-                  content: list[TableCandidate] = (),
+                  codepairs: Sequence[TableCandidate] = (),
+                  content: Sequence[TableCandidate] = (),
                   generator: str = "unknown",
                   judge_answers: Mapping[str, Mapping] | None = None,
                   judge_requests: list[dict] | None = None,
-                  plaintext: list[TableCandidate] = ()) -> list[Section]:
+                  plaintext: Sequence[TableCandidate] = ()) -> list[Section]:
     """Choose one table per region from the three extractors.
 
     Primary version by source priority (tags, polls, ruling lines, text positions),
@@ -1458,8 +1459,10 @@ def select_tables(tomd_sections: list[Section],
             # another reader's reading of a region paperflow's detector read too:
             # paperflow's table kind still picks the rendering (code comparisons
             # as fenced blocks, spec tables as HTML)
-            pf = next((c.section for c in settled if getattr(c, "section", None) is not None
-                       and c.section.table_kind), None)
+            pf = next(
+                (c.section for c in settled if c.section is not None and c.section.table_kind),
+                None,
+            )
             if pf is not None:
                 sec.table_kind, sec.table_strategy = pf.table_kind, pf.table_strategy
         if TRUST_ONLY_PIPE_RENDERING and sec.table_strategy in _PAPERFLOW_RENDERINGS:

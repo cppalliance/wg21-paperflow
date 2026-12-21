@@ -55,14 +55,22 @@ def figure_label(blocks, bbox, text_width: float) -> str | None:
         if b[1] >= y1 - 2 and b[3] <= cap_box[1] + 2 and (b[2] - b[0]) >= 0.75 * text_width \
                 and not _SUB.match(t) and not _FIGURE.match(t):
             return None
-    num, rest = _FIGURE.match(cap_text).groups()
-    subs = [(b, t) for b, t in blocks if _SUB.match(t) and y1 - 2 <= b[1] <= y1 + _SUB_GAP
-            and min(b[2], x1) > max(b[0], x0)]
-    if len({_SUB.match(t).group(1) for _, t in subs}) == 1:
+    fig_m = _FIGURE.match(cap_text)
+    if fig_m is None:
+        return None
+    num, rest = fig_m.groups()
+    sub_matches = [
+        (b, m)
+        for b, t in blocks
+        if y1 - 2 <= b[1] <= y1 + _SUB_GAP
+        and min(b[2], x1) > max(b[0], x0)
+        and (m := _SUB.match(t)) is not None
+    ]
+    if len({m.group(1) for _, m in sub_matches}) == 1:
         # one sub-caption under the table: the table is that sub-figure; a table
         # spanning several sub-figures (a code comparison) is the whole figure
-        b, t = min(subs, key=lambda bt: bt[0][1])
-        letter, desc = _SUB.match(t).groups()
+        _, best_m = min(sub_matches, key=lambda bm: bm[0][1])
+        letter, desc = best_m.groups()
         return f"Figure {num}({letter}): {desc.strip()}"
     return f"Figure {num}: {rest.strip()}"
 

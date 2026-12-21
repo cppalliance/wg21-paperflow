@@ -270,7 +270,8 @@ def _count_mojibake(md_text: str) -> int:
     prose = _CODE_FENCE_RE.sub("", md_text)
     prose = _INLINE_CODE_RE.sub("", prose)
     front = parse_front_matter(md_text)
-    title = front.get("title", "")
+    raw_title = front.get("title", "")
+    title = raw_title if isinstance(raw_title, str) else " ".join(raw_title)
     if (_UNICODE_TOPIC_RE.search(title)
             or _GLYPH_PLACEHOLDER_MARKER_RE.search(md_text)):
         count = 0
@@ -342,7 +343,8 @@ def compute_metrics(md_text: str, file: str = "") -> QAMetrics:
         m.score, m.issues = 0, ["empty output"]
         return m
 
-    tokens = _AST_RENDERER(md_text)
+    raw_tokens = _AST_RENDERER(md_text)
+    tokens: list[dict] = raw_tokens if isinstance(raw_tokens, list) else []
 
     headings = [t for t in tokens if t.get("type", "") == "heading"]
     m.heading_count = len(headings)
@@ -360,7 +362,8 @@ def compute_metrics(md_text: str, file: str = "") -> QAMetrics:
     # The AST's leading thematic_break confirms the --- opener.
     fm_fields = parse_front_matter(md_text)
     m.front_matter_count = sum(1 for k in FRONT_MATTER_ORDER if k in fm_fields)
-    doc_val = fm_fields.get("document", "")
+    raw_doc = fm_fields.get("document", "")
+    doc_val = raw_doc if isinstance(raw_doc, str) else " ".join(raw_doc)
     m.has_doc_number = bool(_WG21_DOC_NUM_RE.search(doc_val))
 
     m.uncertain_count = sum(
