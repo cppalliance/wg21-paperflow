@@ -4207,3 +4207,90 @@ class TestHashHeaderAboveNumberedRow:
         tables, _ = detect_tables(rows)
         assert len(tables) == 1
         assert _cell_text(tables[0].columns[0][0]) == "1"
+
+
+class TestNarrowFirstColumnWrappedTimeline:
+    """Narrow-first-column table with wrapped cells stays one unshifted table (P4126R0, #450)."""
+
+    def _timeline_blocks(self):
+        # Four columns at x=66.7, 107.6, 183.7, 291.4 (col 0->1 gap 40.9pt < 50pt).
+        return [
+            _geo_block(
+                6,
+                ("Year", 66.7, 68.3, 84.5, 81.9),
+                ("Paper", 107.6, 68.3, 130.9, 81.9),
+                ("Author(s)", 183.7, 68.3, 221.3, 81.9),
+                ("Design", 291.4, 68.3, 318.8, 81.9),
+            ),
+            _geo_block(
+                6,
+                ("2015", 66.7, 96.8, 85.6, 110.4),
+                ("N4453[8]", 107.6, 94.0, 141.6, 110.4),
+                ("Kohlhoff", 183.7, 96.8, 216.5, 110.4),
+                ('Resumable Expressions. Single resumable keyword, "suspend', 291.4, 96.8, 524.7, 110.4),
+            ),
+            _geo_block(6, ('down."', 291.4, 115.3, 319.3, 128.9)),
+            _geo_block(
+                6,
+                ("2015", 66.7, 143.8, 85.6, 157.4),
+                ("P0114R0[9]", 107.6, 141.0, 150.0, 157.4),
+                ("Kohlhoff", 183.7, 143.8, 216.5, 157.4),
+                ("Resumable Expressions (revised).", 291.4, 143.8, 419.7, 157.4),
+            ),
+            _geo_block(
+                6,
+                ("2018", 66.7, 172.3, 85.6, 185.9),
+                ("P0057R8[11]", 107.6, 169.5, 153.8, 185.9),
+                ("Nishanov", 183.7, 172.3, 219.7, 185.9),
+                ("Coroutines TS. Frame-erased. The design that shipped.", 291.4, 172.3, 501.4, 185.9),
+            ),
+            _geo_block(
+                6,
+                ("2018", 66.7, 200.8, 85.6, 214.4),
+                ("P0973R0[12]", 107.6, 198.0, 153.8, 214.4),
+                ("Romer, Dennett", 183.7, 200.8, 244.7, 214.4),
+                ("Coroutines TS Use Cases and Design Issues. Critique: implicit", 291.4, 200.8, 524.0, 214.4),
+            ),
+            _geo_block(6, ("allocation, hidden frame.", 291.4, 219.3, 388.0, 232.9)),
+            _geo_block(
+                6,
+                ("2018", 66.7, 247.8, 85.6, 261.4),
+                ("P1063R0[13]", 107.6, 245.0, 153.8, 261.4),
+                ("Romer, Dennett,", 183.7, 247.8, 247.1, 261.4),
+            ),
+            _geo_block(6, ("Carruth", 183.7, 266.3, 213.0, 279.9)),
+            _geo_block(6, ("Core Coroutines. Frame-visible alternative. Expose minimal", 291.4, 247.8, 517.9, 261.4)),
+            _geo_block(6, ("primitives.", 291.4, 266.3, 332.0, 279.9)),
+            _geo_block(
+                6,
+                ("2018", 66.7, 294.8, 85.6, 308.4),
+                ("P1134R0[14]", 107.6, 292.0, 153.8, 308.4),
+                ("Falco", 183.7, 294.8, 203.5, 308.4),
+                ("An Elegant Coroutine Abstraction. Library-only stackless", 291.4, 294.8, 505.3, 308.4),
+            ),
+            _geo_block(6, ("coroutines.", 291.4, 313.3, 334.5, 326.9)),
+            _geo_block(
+                6,
+                ("2018", 66.7, 341.8, 85.6, 355.4),
+                ("P1342R0[15]", 107.6, 339.0, 153.8, 355.4),
+                ("Baker", 183.7, 341.8, 205.9, 355.4),
+                ("Unifying Coroutines TS and Core Coroutines. Attempted", 291.4, 341.8, 504.8, 355.4),
+            ),
+            _geo_block(6, ("compromise.", 291.4, 360.3, 341.8, 373.9)),
+        ]
+
+    def test_wrapped_design_text_stays_on_its_own_row_without_splitting(self):
+        tables, remaining = detect_tables(self._timeline_blocks())
+        assert len(tables) == 1
+        assert remaining == []
+        rows = tables[0].columns
+        assert len(rows) == 8  # header + 7 papers
+        by_paper = {
+            _cell_text(row[1]): (_cell_text(row[2]), _cell_text(row[3]))
+            for row in rows[1:]
+        }
+        assert 'down."' in by_paper["N4453[8]"][1]
+        assert "allocation, hidden frame." in by_paper["P0973R0[12]"][1]
+        assert "allocation, hidden frame." not in by_paper["P1063R0[13]"][1]
+        assert "Carruth" in by_paper["P1063R0[13]"][0]
+        assert "primitives." in by_paper["P1063R0[13]"][1]

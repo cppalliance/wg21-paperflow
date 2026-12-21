@@ -863,6 +863,17 @@ def _seed_is_mid_table(
         ci = _nearest_column(pb.bbox[0], col_xs)
         if ci >= 1 and abs(pb.bbox[0] - col_xs[ci]) <= _COLUMN_X_TOLERANCE:
             return True
+        if len(pb.lines) >= 2:
+            pb_cols = {
+                lci
+                for ln in pb.lines
+                for lci in (_nearest_column(ln.bbox[0], col_xs),)
+                if abs(ln.bbox[0] - col_xs[lci]) <= _COLUMN_X_TOLERANCE
+            }
+            if len(pb_cols) >= 2:
+                if (len(pb_cols) >= 3
+                        or not _SPEC_HEADING_NUM_RE.match(pb.text.strip())):
+                    return True
     return False
 
 
@@ -1193,13 +1204,13 @@ def _detect_side_by_side_tables(
             continue
         cols = _block_column_positions(blocks[i])
         split_hdr: set[int] | None = None
-        # Pre-pass only: a single-baseline header row whose first column
-        # is too narrow for _block_column_positions. Its grid replaces
-        # the body clustering below (a 30pt column falls into its
-        # neighbour's _COLUMN_GAP_THRESHOLD cluster) once the body is
-        # seen to populate every header column.
+        # Single-baseline header row whose first column is too narrow for
+        # _block_column_positions. Its grid replaces the body clustering
+        # below (a narrow column falls into its neighbour's
+        # _COLUMN_GAP_THRESHOLD cluster) once the body is seen to
+        # populate every header column.
         header_grid: list[float] | None = None
-        if cols is None and atomized_only:
+        if cols is None:
             header_grid = _header_grid_positions(blocks[i])
             cols = header_grid
         if cols is None or len(cols) < 2:
@@ -1664,6 +1675,17 @@ def _detect_side_by_side_tables(
                     and len(valid_rows) == 1
                     and _body_is_atomized(valid_rows)):
                 min_rows = _ATOMIZED_PREPASS_MIN_ROWS_CITATION
+        if not atomized_only and header_grid is not None:
+            # Pass 2 header-grid fallback is only for tables whose body rows
+            # split across multiple blocks (wrapped cell lines) where Pass 3
+            # would shatter them. Single-block row tables stay with Pass 3.
+            multi = sum(1 for row in valid_rows if len(row) >= 2)
+            if not valid_rows or multi / len(valid_rows) < _ATOMIZED_BODY_MIN_SINGLE_FRAC:
+                _log.debug(
+                    "SBS reject: header-grid seed %d on page %d, body mostly "
+                    "single-block (defer to Pass 3)", i, page)
+                i += 1
+                continue
         if len(valid_rows) < min_rows:
             _log.debug("SBS reject: seed %d on page %d, too few valid rows "
                         "(%d < %d)", i, page, len(valid_rows), min_rows)
