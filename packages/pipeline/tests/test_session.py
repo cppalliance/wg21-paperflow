@@ -9,7 +9,9 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
+import socket
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -23,8 +25,20 @@ from pipeline.session import (
     SearchResult,
     WebResearcher,
     _MAX_FETCH_BYTES,
+    _MAX_FETCH_REDIRECTS,
     _MAX_FETCH_RETRIES,
+    _resolve_host,
 )
+
+
+@pytest.fixture(autouse=True)
+def _stub_public_dns(monkeypatch):
+    """Default DNS resolution to a public IP so unit tests stay offline."""
+    async def _fake_resolve(hostname: str, port: int):
+        _ = (hostname, port)
+        return [ipaddress.IPv4Address("93.184.216.34")]
+
+    monkeypatch.setattr("pipeline.session._resolve_host", _fake_resolve)
 
 
 class FakeBackend(SearchBackend):
@@ -790,3 +804,247 @@ async def test_fetch_success_not_cached():
             response = await r.fetch("https://example.com", extract=False)
     assert stream.call_count == 2
     assert "Hello world" in response.content
+
+
+# ---------------------------------------------------------------------------
+# SSRF protection and manual redirect validation
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "file:///etc/passwd",
+        "ftp://example.com/resource",
+        "gopher://example.com:70/1",
+        "javascript:alert(1)",
+        "example.com/no-scheme",
+        "http:///missing-host",
+        "https://user:pass@example.com/secret",
+    ],
+)
+async def test_fetch_blocks_disallowed_schemes_and_malformed_urls(bad_url):
+    stream = MagicMock()
+    backend = FakeBackend()
+    async with WebResearcher(backend=backend) as r:
+        with patch.object(r._client, "stream", stream):
+            response = await r.fetch(bad_url)
+    assert response.status_code == 0
+    assert response.content.startswith("Error: Blocked URL")
+    assert stream.call_count == 0
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "blocked_url",
+    [
+        "http://127.0.0.1/admin",
+        "http://127.0.0.2:8080/internal",
+        "http://10.0.0.1/private",
+        "http://172.16.0.1/private",
+        "http://192.168.1.1/router",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://0.0.0.0/",
+        "http://100.64.0.1/",
+        "http://224.0.0.1/",
+        "http://[::1]/admin",
+        "http://[fe80::1]/link-local",
+        "http://[fc00::1]/ula",
+        "http://[fd12:3456::1]/ula",
+        "http://[::ffff:127.0.0.1]/mapped-loopback",
+        "http://[::ffff:169.254.169.254]/mapped-metadata",
+        "http://[2002:7f00:0001::1]/sixtofour-loopback",
+    ],
+)
+async def test_fetch_blocks_non_public_ip_literals(blocked_url):
+    stream = MagicMock()
+    backend = FakeBackend()
+    async with WebResearcher(backend=backend) as r:
+        with patch.object(r._client, "stream", stream):
+            response = await r.fetch(blocked_url)
+    assert response.status_code == 0
+    assert response.content.startswith("Error: Blocked fetch")
+    assert stream.call_count == 0
+
+
+@pytest.mark.anyio
+async def test_fetch_blocks_hostname_when_any_resolved_ip_is_private(monkeypatch):
+    async def _mixed_resolve(hostname: str, port: int):
+        _ = (hostname, port)
+        return [
+            ipaddress.IPv4Address("93.184.216.34"),
+            ipaddress.IPv4Address("10.0.0.5"),
+        ]
+
+    monkeypatch.setattr("pipeline.session._resolve_host", _mixed_resolve)
+    stream = MagicMock()
+    backend = FakeBackend()
+    async with WebResearcher(backend=backend) as r:
+        with patch.object(r._client, "stream", stream):
+            response = await r.fetch("https://dual.example.com/page")
+    assert response.status_code == 0
+    assert "non-public IP 10.0.0.5" in response.content
+    assert stream.call_count == 0
+
+
+@pytest.mark.anyio
+async def test_fetch_pins_resolved_ip_with_host_header_and_sni(monkeypatch):
+    async def _public_v6(hostname: str, port: int):
+        _ = (hostname, port)
+        return [ipaddress.IPv6Address("2606:2800:220:1:248:1893:25c8:1946")]
+
+    monkeypatch.setattr("pipeline.session._resolve_host", _public_v6)
+    stream, _resp = _stream_mock(
+        status_code=200,
+        headers={"content-type": "text/html"},
+        chunks=[b"<html><body><p>Pinned</p></body></html>"],
+        charset_encoding="utf-8",
+    )
+
+    backend = FakeBackend()
+    async with WebResearcher(backend=backend) as r:
+        with patch.object(r._client, "stream", stream):
+            response = await r.fetch(
+                "https://example.com:8443/papers?id=1", extract=False,
+            )
+    assert response.status_code == 200
+    assert "Pinned" in response.content
+    assert stream.call_count == 1
+    args, kwargs = stream.call_args
+    assert args == (
+        "GET",
+        "https://[2606:2800:220:1:248:1893:25c8:1946]:8443/papers?id=1",
+    )
+    assert kwargs["headers"]["Host"] == "example.com:8443"
+    assert kwargs["extensions"] == {"sni_hostname": "example.com"}
+    assert kwargs["follow_redirects"] is False
+
+
+@pytest.mark.anyio
+async def test_fetch_follows_validated_redirects_and_preserves_hop_sni(monkeypatch):
+    resolved: list[str] = []
+
+    async def _resolve(hostname: str, port: int):
+        _ = port
+        resolved.append(hostname)
+        if hostname == "start.example.com":
+            return [ipaddress.IPv4Address("93.184.216.34")]
+        return [ipaddress.IPv4Address("1.1.1.1")]
+
+    monkeypatch.setattr("pipeline.session._resolve_host", _resolve)
+
+    hop1_cm = AsyncMock()
+    hop1_resp = AsyncMock()
+    hop1_resp.status_code = 302
+    hop1_resp.headers = {"location": "/relative-next"}
+    hop1_cm.__aenter__.return_value = hop1_resp
+
+    hop2_cm = AsyncMock()
+    hop2_resp = AsyncMock()
+    hop2_resp.status_code = 301
+    hop2_resp.headers = {"location": "https://final.example.org/doc"}
+    hop2_cm.__aenter__.return_value = hop2_resp
+
+    hop3_stream, _hop3_resp = _stream_mock(
+        status_code=200,
+        headers={"content-type": "text/html"},
+        chunks=[b"<html><body><p>Arrived</p></body></html>"],
+        charset_encoding="utf-8",
+    )
+    stream = MagicMock(side_effect=[hop1_cm, hop2_cm, hop3_stream.return_value])
+
+    backend = FakeBackend()
+    async with WebResearcher(backend=backend) as r:
+        with patch.object(r._client, "stream", stream):
+            response = await r.fetch("https://start.example.com/old", extract=False)
+
+    assert response.status_code == 200
+    assert "Arrived" in response.content
+    assert resolved == ["start.example.com", "start.example.com", "final.example.org"]
+    assert stream.call_args_list[0].args == ("GET", "https://93.184.216.34/old")
+    assert stream.call_args_list[1].args == ("GET", "https://93.184.216.34/relative-next")
+    assert stream.call_args_list[2].args == ("GET", "https://1.1.1.1/doc")
+    assert stream.call_args_list[2].kwargs["headers"]["Host"] == "final.example.org"
+    assert stream.call_args_list[2].kwargs["extensions"] == {
+        "sni_hostname": "final.example.org"
+    }
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "redirect_location",
+    [
+        "http://169.254.169.254/latest/meta-data/",
+        "http://127.0.0.1:8080/internal",
+        "file:///etc/passwd",
+        "http://internal.local/secret",
+    ],
+)
+async def test_fetch_blocks_redirect_to_ssrf_target(monkeypatch, redirect_location):
+    async def _resolve(hostname: str, port: int):
+        _ = port
+        if hostname == "internal.local":
+            return [ipaddress.IPv4Address("192.168.10.20")]
+        return [ipaddress.IPv4Address("93.184.216.34")]
+
+    monkeypatch.setattr("pipeline.session._resolve_host", _resolve)
+
+    hop1_cm = AsyncMock()
+    hop1_resp = AsyncMock()
+    hop1_resp.status_code = 302
+    hop1_resp.headers = {"location": redirect_location}
+    hop1_cm.__aenter__.return_value = hop1_resp
+    stream = MagicMock(return_value=hop1_cm)
+
+    backend = FakeBackend()
+    async with WebResearcher(backend=backend) as r:
+        with patch.object(r._client, "stream", stream):
+            response = await r.fetch("https://public.example.com/bounce")
+
+    assert response.status_code == 0
+    assert response.content.startswith("Error: Blocked")
+    assert stream.call_count == 1
+
+
+@pytest.mark.anyio
+async def test_fetch_enforces_max_redirect_limit():
+    hop_cm = AsyncMock()
+    hop_resp = AsyncMock()
+    hop_resp.status_code = 302
+    hop_resp.headers = {"location": "https://example.com/loop"}
+    hop_cm.__aenter__.return_value = hop_resp
+    stream = MagicMock(return_value=hop_cm)
+
+    backend = FakeBackend()
+    async with WebResearcher(backend=backend) as r:
+        with patch.object(r._client, "stream", stream):
+            response = await r.fetch("https://example.com/loop")
+
+    assert response.status_code == 302
+    assert "Too many redirects" in response.content
+    assert stream.call_count == _MAX_FETCH_REDIRECTS + 1
+
+
+@pytest.mark.anyio
+async def test_resolve_host_parses_and_deduplicates_getaddrinfo(monkeypatch):
+    fake_infos = [
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443)),
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443)),
+        (
+            socket.AF_INET6,
+            socket.SOCK_STREAM,
+            6,
+            "",
+            ("2606:2800:220:1:248:1893:25c8:1946%eth0", 443, 0, 0),
+        ),
+    ]
+    fake_loop = MagicMock()
+    fake_loop.getaddrinfo = AsyncMock(return_value=fake_infos)
+    monkeypatch.setattr("pipeline.session.asyncio.get_running_loop", lambda: fake_loop)
+
+    addrs = await _resolve_host("example.com", 443)
+    assert addrs == [
+        ipaddress.IPv4Address("93.184.216.34"),
+        ipaddress.IPv6Address("2606:2800:220:1:248:1893:25c8:1946"),
+    ]

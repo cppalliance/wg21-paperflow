@@ -10,10 +10,13 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import logging
 import random
 import re
+import socket
+import urllib.parse
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -28,7 +31,11 @@ logger = logging.getLogger(__name__)
 _DEFAULT_FETCH_TIMEOUT = 15
 _DEFAULT_MAX_FETCH_LENGTH = 8000
 _RETRYABLE_STATUS = {500, 502, 503, 504, 429}
+_REDIRECT_STATUS = frozenset({301, 302, 303, 307, 308})
 _MAX_FETCH_RETRIES = 3
+_MAX_FETCH_REDIRECTS = 10
+_ALLOWED_FETCH_SCHEMES = frozenset({"http", "https"})
+_DEFAULT_PORTS = {"http": 80, "https": 443}
 _DEFAULT_USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
@@ -104,6 +111,140 @@ def _normalize_open_std_url(url: str) -> str:
     if m:
         return m.group(1) + m.group(2).lower()
     return url
+
+
+_IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
+
+
+class _FetchBlockedError(ValueError):
+    """Raised when a fetch target violates SSRF URL or IP restrictions."""
+
+
+@dataclass(frozen=True)
+class _ValidatedFetchTarget:
+    """A fetch URL validated against SSRF rules with a pinned IP target."""
+
+    url: str
+    pinned_url: str
+    host_header: str
+    sni_hostname: str | None
+
+
+def _is_blocked_ip(addr: _IPAddress) -> bool:
+    """Return True if *addr* is non-global or targets a private/local range."""
+    if isinstance(addr, ipaddress.IPv6Address):
+        if addr.ipv4_mapped is not None and _is_blocked_ip(addr.ipv4_mapped):
+            return True
+        if addr.sixtofour is not None and _is_blocked_ip(addr.sixtofour):
+            return True
+        if addr.teredo is not None:
+            server_ip, client_ip = addr.teredo
+            if _is_blocked_ip(server_ip) or _is_blocked_ip(client_ip):
+                return True
+    return (
+        addr.is_private
+        or addr.is_loopback
+        or addr.is_link_local
+        or addr.is_multicast
+        or addr.is_reserved
+        or addr.is_unspecified
+        or not addr.is_global
+    )
+
+
+def _parse_ip_literal(hostname: str) -> _IPAddress | None:
+    """Parse *hostname* as an IPv4 or IPv6 literal, or return None."""
+    bare = hostname.split("%", 1)[0]
+    try:
+        return ipaddress.ip_address(bare)
+    except ValueError:
+        return None
+
+
+async def _resolve_host(hostname: str, port: int) -> list[_IPAddress]:
+    """Resolve *hostname* to unique IPv4/IPv6 addresses via getaddrinfo."""
+    loop = asyncio.get_running_loop()
+    infos = await loop.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+    addrs: list[_IPAddress] = []
+    seen: set[_IPAddress] = set()
+    for _family, _type, _proto, _canon, sockaddr in infos:
+        raw_ip = str(sockaddr[0]).split("%", 1)[0]
+        addr = ipaddress.ip_address(raw_ip)
+        if addr not in seen:
+            seen.add(addr)
+            addrs.append(addr)
+    return addrs
+
+
+def _build_pinned_url(
+    parsed: urllib.parse.SplitResult,
+    scheme: str,
+    addr: _IPAddress,
+    port: int | None,
+) -> str:
+    """Rewrite *parsed* to connect directly to *addr* while keeping path/query."""
+    host_str = f"[{addr}]" if isinstance(addr, ipaddress.IPv6Address) else str(addr)
+    netloc = f"{host_str}:{port}" if port is not None else host_str
+    path = parsed.path or "/"
+    return urllib.parse.urlunsplit((scheme, netloc, path, parsed.query, ""))
+
+
+async def _validate_fetch_url(url: str) -> _ValidatedFetchTarget:
+    """Validate scheme, hostname, and all resolved IPs for SSRF protection.
+
+    Returns a target pinned to a vetted IP so the TCP connection cannot
+    rebind to a different address between DNS check and socket connect.
+    """
+    parsed = urllib.parse.urlsplit(url)
+    scheme = parsed.scheme.lower()
+    if scheme not in _ALLOWED_FETCH_SCHEMES:
+        raise _FetchBlockedError(
+            f"Blocked URL scheme {parsed.scheme!r}: only http and https are allowed"
+        )
+    hostname = parsed.hostname
+    if not hostname:
+        raise _FetchBlockedError(f"Blocked URL with missing hostname: {url}")
+    if parsed.username is not None or parsed.password is not None:
+        raise _FetchBlockedError(f"Blocked URL with embedded credentials: {url}")
+    try:
+        explicit_port = parsed.port
+    except ValueError as exc:
+        raise _FetchBlockedError(f"Blocked URL with invalid port: {url}") from exc
+
+    default_port = _DEFAULT_PORTS[scheme]
+    effective_port = explicit_port if explicit_port is not None else default_port
+
+    literal = _parse_ip_literal(hostname)
+    if literal is not None:
+        if _is_blocked_ip(literal):
+            raise _FetchBlockedError(
+                f"Blocked fetch to non-public IP address {literal} ({url})"
+            )
+        addrs: list[_IPAddress] = [literal]
+    else:
+        addrs = await _resolve_host(hostname, effective_port)
+        if not addrs:
+            raise socket.gaierror(f"No addresses resolved for {hostname}")
+        for addr in addrs:
+            if _is_blocked_ip(addr):
+                raise _FetchBlockedError(
+                    f"Blocked fetch to {hostname}: resolved to non-public IP {addr}"
+                )
+
+    chosen = addrs[0]
+    pinned_url = _build_pinned_url(parsed, scheme, chosen, explicit_port)
+    host_part = f"[{hostname}]" if isinstance(literal, ipaddress.IPv6Address) else hostname
+    if explicit_port is not None and explicit_port != default_port:
+        host_header = f"{host_part}:{explicit_port}"
+    else:
+        host_header = host_part
+    sni_hostname = hostname if scheme == "https" else None
+    return _ValidatedFetchTarget(
+        url=url,
+        pinned_url=pinned_url,
+        host_header=host_header,
+        sni_hostname=sni_hostname,
+    )
 
 
 class WebResearcher:
@@ -249,86 +390,166 @@ class WebResearcher:
         charset = "utf-8"
         status_code = 0
 
-        for attempt in range(_MAX_FETCH_RETRIES + 1):
-            try:
-                async with self._client.stream(
-                    "GET", url,
-                    headers={"User-Agent": _DEFAULT_USER_AGENT},
-                    timeout=_DEFAULT_FETCH_TIMEOUT,
-                    follow_redirects=True,
-                ) as resp:
-                    if resp.status_code in _RETRYABLE_STATUS and attempt < _MAX_FETCH_RETRIES:
+        current_url = url
+        redirect_count = 0
+
+        while True:
+            redirected = False
+            for attempt in range(_MAX_FETCH_RETRIES + 1):
+                try:
+                    target = await _validate_fetch_url(current_url)
+                except _FetchBlockedError as exc:
+                    logger.warning("Fetch blocked for %r: %s", current_url, exc)
+                    failure = FetchResponse(
+                        status_code=0,
+                        content=f"Error: {exc}",
+                    )
+                    self._failed_fetches[url] = failure
+                    return failure
+                except OSError as exc:
+                    if attempt < _MAX_FETCH_RETRIES:
                         delay = min(10, (2 ** attempt) * random.uniform(0.5, 1.5))
-                        if resp.status_code == 429:
-                            retry_after = resp.headers.get("retry-after")
-                            if retry_after and retry_after.isdigit():
-                                delay = max(delay, float(retry_after))
                         logger.warning(
-                            "Fetch %s returned %d, retrying in %.1fs",
-                            url, resp.status_code, delay,
+                            "Fetch DNS lookup for %s failed (%s), retrying in %.1fs",
+                            current_url, type(exc).__name__, delay,
                         )
                         await asyncio.sleep(delay)
                         continue
+                    logger.warning("Fetch DNS lookup failed for %r: %s", current_url, exc)
+                    return FetchResponse(
+                        status_code=0,
+                        content=f"Error: Failed to fetch URL: {exc}",
+                    )
 
-                    if resp.status_code != 200:
-                        logger.warning(
-                            "Fetch got HTTP %d for %r", resp.status_code, url,
-                        )
-                        failure = FetchResponse(
-                            status_code=resp.status_code,
-                            content=f"Error: HTTP {resp.status_code} for {url}",
-                        )
-                        if resp.status_code not in _RETRYABLE_STATUS:
-                            self._failed_fetches[url] = failure
-                        return failure
+                headers = {
+                    "User-Agent": _DEFAULT_USER_AGENT,
+                    "Host": target.host_header,
+                    "Connection": "close",
+                }
+                extensions = (
+                    {"sni_hostname": target.sni_hostname}
+                    if target.sni_hostname is not None
+                    else None
+                )
 
-                    chunks: list[bytes] = []
-                    total = 0
-                    async for chunk in resp.aiter_bytes():
-                        total += len(chunk)
-                        if total > _MAX_FETCH_BYTES:
+                try:
+                    async with self._client.stream(
+                        "GET", target.pinned_url,
+                        headers=headers,
+                        extensions=extensions,
+                        timeout=_DEFAULT_FETCH_TIMEOUT,
+                        follow_redirects=False,
+                    ) as resp:
+                        if resp.status_code in _REDIRECT_STATUS:
+                            location = resp.headers.get("location")
+                            if not location:
+                                logger.warning(
+                                    "Fetch redirect HTTP %d missing Location for %r",
+                                    resp.status_code, current_url,
+                                )
+                                failure = FetchResponse(
+                                    status_code=resp.status_code,
+                                    content=(
+                                        f"Error: Redirect HTTP {resp.status_code} "
+                                        f"missing Location header for {url}"
+                                    ),
+                                )
+                                self._failed_fetches[url] = failure
+                                return failure
+                            if redirect_count >= _MAX_FETCH_REDIRECTS:
+                                logger.warning(
+                                    "Fetch exceeded max redirects (%d) for %r",
+                                    _MAX_FETCH_REDIRECTS, url,
+                                )
+                                failure = FetchResponse(
+                                    status_code=resp.status_code,
+                                    content=(
+                                        f"Error: Too many redirects "
+                                        f"(limit {_MAX_FETCH_REDIRECTS}) for {url}"
+                                    ),
+                                )
+                                self._failed_fetches[url] = failure
+                                return failure
+                            current_url = urllib.parse.urljoin(current_url, location)
+                            redirect_count += 1
+                            redirected = True
+                            break
+
+                        if resp.status_code in _RETRYABLE_STATUS and attempt < _MAX_FETCH_RETRIES:
+                            delay = min(10, (2 ** attempt) * random.uniform(0.5, 1.5))
+                            if resp.status_code == 429:
+                                retry_after = resp.headers.get("retry-after")
+                                if retry_after and retry_after.isdigit():
+                                    delay = max(delay, float(retry_after))
                             logger.warning(
-                                "Fetch aborted at %d bytes (cap %d) for %r",
-                                total, _MAX_FETCH_BYTES, url,
+                                "Fetch %s returned %d, retrying in %.1fs",
+                                current_url, resp.status_code, delay,
+                            )
+                            await asyncio.sleep(delay)
+                            continue
+
+                        if resp.status_code != 200:
+                            logger.warning(
+                                "Fetch got HTTP %d for %r", resp.status_code, current_url,
                             )
                             failure = FetchResponse(
                                 status_code=resp.status_code,
-                                content=(
-                                    f"Error: Response exceeded "
-                                    f"{_MAX_FETCH_BYTES} bytes for {url}"
-                                ),
+                                content=f"Error: HTTP {resp.status_code} for {url}",
                             )
-                            self._failed_fetches[url] = failure
+                            if resp.status_code not in _RETRYABLE_STATUS:
+                                self._failed_fetches[url] = failure
                             return failure
-                        chunks.append(chunk)
-                    body = b"".join(chunks)
-                    content_type = (
-                        resp.headers.get("content-type", "")
-                        .split(";")[0].strip().lower()
+
+                        chunks: list[bytes] = []
+                        total = 0
+                        async for chunk in resp.aiter_bytes():
+                            total += len(chunk)
+                            if total > _MAX_FETCH_BYTES:
+                                logger.warning(
+                                    "Fetch aborted at %d bytes (cap %d) for %r",
+                                    total, _MAX_FETCH_BYTES, current_url,
+                                )
+                                failure = FetchResponse(
+                                    status_code=resp.status_code,
+                                    content=(
+                                        f"Error: Response exceeded "
+                                        f"{_MAX_FETCH_BYTES} bytes for {url}"
+                                    ),
+                                )
+                                self._failed_fetches[url] = failure
+                                return failure
+                            chunks.append(chunk)
+                        body = b"".join(chunks)
+                        content_type = (
+                            resp.headers.get("content-type", "")
+                            .split(";")[0].strip().lower()
+                        )
+                        charset = resp.charset_encoding or "utf-8"
+                        status_code = resp.status_code
+                        break
+                except (httpx.ConnectError, httpx.ReadError, httpx.TimeoutException) as exc:
+                    if attempt < _MAX_FETCH_RETRIES:
+                        delay = min(10, (2 ** attempt) * random.uniform(0.5, 1.5))
+                        logger.warning(
+                            "Fetch %s failed (%s), retrying in %.1fs",
+                            current_url, type(exc).__name__, delay,
+                        )
+                        await asyncio.sleep(delay)
+                        continue
+                    logger.warning("Fetch failed for %r: %s", current_url, exc)
+                    return FetchResponse(
+                        status_code=0,
+                        content=f"Error: Failed to fetch URL: {exc}",
                     )
-                    charset = resp.charset_encoding or "utf-8"
-                    status_code = resp.status_code
-                    break
-            except (httpx.ConnectError, httpx.ReadError, httpx.TimeoutException) as exc:
-                if attempt < _MAX_FETCH_RETRIES:
-                    delay = min(10, (2 ** attempt) * random.uniform(0.5, 1.5))
-                    logger.warning(
-                        "Fetch %s failed (%s), retrying in %.1fs",
-                        url, type(exc).__name__, delay,
+                except httpx.HTTPError as exc:
+                    logger.warning("Fetch failed for %r: %s", current_url, exc)
+                    return FetchResponse(
+                        status_code=0,
+                        content=f"Error: Failed to fetch URL: {exc}",
                     )
-                    await asyncio.sleep(delay)
-                    continue
-                logger.warning("Fetch failed for %r: %s", url, exc)
-                return FetchResponse(
-                    status_code=0,
-                    content=f"Error: Failed to fetch URL: {exc}",
-                )
-            except httpx.HTTPError as exc:
-                logger.warning("Fetch failed for %r: %s", url, exc)
-                return FetchResponse(
-                    status_code=0,
-                    content=f"Error: Failed to fetch URL: {exc}",
-                )
+
+            if not redirected:
+                break
 
         assert body is not None
         self._fetched_urls.add(url)
