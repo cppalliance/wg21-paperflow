@@ -74,10 +74,6 @@ Detection passes (run in order, each consumes matched blocks):
 Classification flow:
   detect_tables() -> _compute_table_signals() -> _classify_table()
   -> _STRATEGY_MAP -> emit.py rendering dispatch.
-
-Optional Docling enrichment (ml_tables=True):
-  Docling re-grids cells via ML, then _classify_and_annotate re-classifies.
-  Can upgrade PROSE_TABLE to SPEC_TABLE when Docling provides the header row.
 """
 
 import logging

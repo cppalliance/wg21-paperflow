@@ -55,7 +55,7 @@ from tomd.lib.metadata_yaml.extract import (
     extract_metadata as _extract_metadata_yaml,
 )
 from tomd.lib.pdf.table import (
-    detect_tables, exclude_table_regions, _rot_bbox, _rot_midpoint,
+    detect_tables, _rot_bbox, _rot_midpoint,
     _filter_phantom_mupdf_tables, _cluster_x_positions, TableStrategy,
 )
 from tomd.lib.pdf.wg21 import extract_metadata_from_blocks
@@ -88,13 +88,6 @@ from tomd.lib.body.abstract import (
     strip_metadata_from_uncertain as _strip_metadata_from_uncertain,
 )
 
-from tomd.lib.pdf.docling_backend import (
-    docling_available as _docling_available,
-    extract_docling_tables as _extract_docling_tables,
-    enrich_tables_with_docling as _enrich_tables_with_docling,
-    absorb_cross_page_spec_rows as _absorb_cross_page_spec_rows,
-    discover_tables_with_docling as _discover_tables_with_docling,
-)
 from tomd.lib.pdf._fitz_lock import _FITZ_LOCK
 from tomd.lib.pdf.runctx import current, run_scope
 from tomd.lib.pdf.table_gate import gate_requests, inside_vetoed, veto_tables, vetoed_boxes
@@ -2157,19 +2150,10 @@ def _in_run_scope(fn):
     return wrapper
 
 
-def _docling_outside(docling_tables: dict[int, list[dict]], vboxes) -> dict[int, list[dict]]:
-    """Docling's tables whose centre lies in no vetoed piece."""
-    if not vboxes:
-        return docling_tables
-    return {pg: [t for t in tbls if not inside_vetoed(pg, t["bbox"], vboxes)]
-            for pg, tbls in docling_tables.items()}
-
-
 @_in_run_scope
 def run_pipeline(
     path: Path,
     *,
-    ml_tables: bool = False,
     visualize: bool = False,
     extract_vector: bool = False,
     whiteout_text: bool = False,
@@ -2372,7 +2356,7 @@ def run_pipeline(
                     except Exception as exc:  # a failing table reader must not fail the paper: recorded
                         current().reader_error("poll", pg_num, exc)
 
-                # Intentional: runs unconditionally (independent of ml_tables).
+                # Intentional: runs unconditionally.
                 # Three table-detection passes rely on the MuPDF signal:
                 # SBS deferral (Pass 0/2), inline-grid overlap (Pass 2b),
                 # and MuPDF Native (Pass 5).  Cost accepted across the
@@ -2558,9 +2542,7 @@ def run_pipeline(
 
     # Snapshot of every page block before detect_tables consumes them:
     # the table trust check counts the text of each table's area in it
-    # (select.conservation_error), and the Docling enrichment needs ALL
-    # page spans (including those consumed but dropped from sec.lines by
-    # the rule-based detector) to correctly populate Docling cell grids.
+    # (select.conservation_error).
     pre_detect_blocks = list(all_mupdf_blocks)
 
     # Every table reader proposes readings; select_tables picks one reading
@@ -2716,48 +2698,6 @@ def run_pipeline(
         current().discards.append(("vetoed tables", f"{len(vetoed)} table(s) the outside answers call "
                                    "not a table; their text stays prose", "; ".join(
                                        f"p{pg + 1}" for pg, _ in vboxes[:_VETO_PAGES_SHOWN])))
-
-    # --- Optional Docling ML table processing ---
-    # When ml_tables=True and Docling is available:
-    #   1. Enrich existing rule-based tables with Docling cell grids.
-    #   2. Discover new tables that rule-based detection missed
-    #      (borderless tables), consuming their blocks so they
-    #      don't become duplicate paragraphs.
-    if ml_tables and _docling_available():
-        docling_tables = _extract_docling_tables(path)
-        if docling_tables:
-            if table_sections:
-                n = _enrich_tables_with_docling(
-                    table_sections, docling_tables, pre_detect_blocks
-                )
-                if n:
-                    _log.info("Docling enriched %d/%d table(s)", n, len(table_sections))
-
-            all_mupdf_blocks = _absorb_cross_page_spec_rows(
-                table_sections, all_mupdf_blocks, docling_tables
-            )
-
-            # A vetoed area is not rebuilt; a table only Docling found is gated
-            # like any other, before its text leaves the prose.
-            found = _docling_outside(docling_tables, vboxes)
-            new_tables, consumed = _discover_tables_with_docling(
-                found, all_mupdf_blocks, table_sections
-            )
-            gate_reqs += gate_requests(new_tables)
-            new_tables, more = veto_tables(new_tables, table_gate)
-            if more:
-                vetoed += more
-                vboxes = vetoed_boxes(vetoed)
-                new_tables, consumed = _discover_tables_with_docling(
-                    _docling_outside(found, vboxes), all_mupdf_blocks, table_sections
-                )
-            all_mupdf_blocks = consumed
-            if new_tables:
-                table_sections.extend(new_tables)
-                all_spatial_blocks = exclude_table_regions(
-                    all_spatial_blocks, new_tables
-                )
-                _log.info("Docling discovered %d new table(s)", len(new_tables))
 
     sections = compare_extractions(all_mupdf_blocks, all_spatial_blocks)
 

@@ -13,6 +13,6 @@ import threading
 # drives a fitz.Document must acquire this lock for the full duration of the
 # open/close session.
 # Current fitz sites: pipeline.py (run_pipeline: the main session and the table
-# checks' session), docling_backend.py (_extract_docling_tables).
+# checks' session).
 # Update this list when adding a new fitz caller.
 _FITZ_LOCK = threading.Lock()

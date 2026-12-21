@@ -10,7 +10,7 @@ from pathlib import Path
 # extend PDF_LIB or add a second scan path here.
 _PDF_LIB = Path(__file__).resolve().parent.parent / "src" / "tomd" / "lib" / "pdf"
 
-# Covers fitz.open(), fitz.Document(), and the _fitz alias used in docling_backend.py.
+# Covers fitz.open(), fitz.Document(), and the _fitz alias.
 # A file using any other import alias (e.g. `import fitz as pdf`) will not be detected.
 # If a new alias is introduced, add its .open() and .Document() forms here.
 _FITZ_OPEN_PATTERNS = ("fitz.open(", "fitz.Document(", "_fitz.open(", "_fitz.Document(")
